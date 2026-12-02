@@ -120,7 +120,12 @@ def combine_beliefs(bs, pos_margin=0.004, size_margin=0.002):
     out = {}
     for f in fields:
         mids = [0.5 * (getattr(b, f)[0] + getattr(b, f)[1]) for b in bs]
-        out[f] = agg(mids, size_margin if f in ('bowl_w', 'rim_r', 'rim_d') else pos_margin)
+        if f == 'obj_yaw':
+            out[f] = agg(mids, 5.0)
+        elif f in ('bowl_w', 'rim_r', 'rim_d', 'obj_wx', 'obj_wy'):
+            out[f] = agg(mids, size_margin)
+        else:
+            out[f] = agg(mids, pos_margin)
     out['bowl_m'] = bs[-1].bowl_m
     out['mu'] = bs[-1].mu
     return Beliefs(**out)
