@@ -133,7 +133,8 @@ class Harness:
                 bs.append(b0)
                 if self.mask_debug is None:
                     self.mask_debug = {'tgt_id': int(tid), 'tgt_px': int((pkt.masks == tid).sum()),
-                                      'obj_id': int(oid), 'obj_px': int((pkt.masks == oid).sum())}
+                                      'obj_id': int(oid), 'obj_px': int((pkt.masks == oid).sum()),
+                                      'labels': dict(pkt.labels)}
         if not bs:
             return False
         b = bs[0] if len(bs) == 1 else combine_beliefs(bs)
