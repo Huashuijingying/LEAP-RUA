@@ -126,7 +126,7 @@ class Harness:
         bs = []
         for pkt in self.packets:
             oid = mask_of_body(self.env, pkt, self.cfg['obj'])
-            tid = mask_of_body(self.env, pkt, self.cfg['tgt'])
+            tid = mask_of_body(self.env, pkt, self.cfg['tgt'], max_px=5000)
             b0 = estimate(pkt, oid, tid, table_z=self.table,
                           pos_slack=0.0, z_slack=0.0, width_slack=0.0)
             if b0 is not None:

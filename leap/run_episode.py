@@ -13,7 +13,7 @@ from leap.executor import Runner
 BDDL = os.path.abspath('scratch/LIBERO-PRO/libero/libero/bddl_files/libero_goal/put_the_cream_cheese_in_the_bowl.bddl')
 
 
-def mask_of_body(env, packet, name):
+def mask_of_body(env, packet, name, max_px=None):
     sim, m = env.sim, env.sim.model
     P = sim.data.body_xpos[m.body_name2id(name)]
     v = packet.T_wc[:3, :3].T @ (P - packet.T_wc[:3, 3])
@@ -23,7 +23,7 @@ def mask_of_body(env, packet, name):
     if not (0 <= ui < packet.masks.shape[1] and 0 <= yi < packet.masks.shape[0]):
         return 0
     fallback = int(packet.masks[yi, ui])
-    if fallback != 0:
+    if fallback != 0 and (max_px is None or int((packet.masks == fallback).sum()) <= max_px):
         return fallback
     # robust: among nearby mask ids pick the one whose 3D centroid is closest
     best, best_id = 1e9, fallback
@@ -31,7 +31,7 @@ def mask_of_body(env, packet, name):
     from perception.mock import unproject as _unproject
     for pid in [i for i in _np.unique(packet.masks) if i != 0]:
         vv, uu = _np.where(packet.masks == pid)
-        if len(uu) < 12:
+        if len(uu) < 12 or (max_px is not None and len(uu) > max_px):
             continue
         c = _unproject(packet, _np.stack([uu, vv], axis=1)).mean(axis=0)
         d = float(_np.linalg.norm(c - P))
