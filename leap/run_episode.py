@@ -14,6 +14,8 @@ BDDL = os.path.abspath('scratch/LIBERO-PRO/libero/libero/bddl_files/libero_goal/
 
 
 def mask_of_body(env, packet, name, max_px=None):
+    if max_px == 'auto':
+        max_px = int(0.35 * packet.masks.size)
     labels = getattr(packet, 'labels', {}) or {}
     hits = [i for i, n in labels.items() if n == name]
     if hits:
