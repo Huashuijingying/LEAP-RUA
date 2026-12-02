@@ -51,6 +51,8 @@ structure Params where
   liftMin : Int
   clearance : Int
   placeSlack : Int
+  /-- Fingertip extent below the end-effector (mm). -/
+  fingerDrop : Int
   wsXmin : Int
   wsXmax : Int
   wsYmin : Int
@@ -91,7 +93,8 @@ def bowlOnPlate (s : Scene) (p : Plan) (k : Params) : List Row :=
   let midX : Int := (s.bowlX.lo + s.bowlX.hi) / 2
   let midY : Int := (s.bowlY.lo + s.bowlY.hi) / 2
   let graspOff : Int := max (p.graspX - midX).natAbs (p.graspY - midY).natAbs
-  [ ⟨"grasp_centred", 20 - graspOff⟩
+  [ ⟨"finger_clearance", p.graspZ - s.tableZ.hi - k.fingerDrop⟩
+  , ⟨"grasp_centred", 20 - graspOff⟩
   , ⟨"grasp_width_open", k.wOpen - s.bowlW.hi⟩
   , ⟨"grasp_width_closed", s.bowlW.lo - k.wClosed⟩
   , ⟨"grasp_friction", hold - weight⟩

@@ -41,7 +41,7 @@ def parseParams (j : Lean.Json) : Except String Params := do
   pure {
     wOpen := ← jint p "wOpen", wClosed := ← jint p "wClosed", gripN := ← jint p "gripN",
     rPlace := ← jint p "rPlace", liftMin := ← jint p "liftMin", clearance := ← jint p "clearance",
-    placeSlack := ← jint p "placeSlack",
+    placeSlack := ← jint p "placeSlack", fingerDrop := ← jint p "fingerDrop",
     wsXmin := ← jint p "wsXmin", wsXmax := ← jint p "wsXmax",
     wsYmin := ← jint p "wsYmin", wsYmax := ← jint p "wsYmax",
     wsZmin := ← jint p "wsZmin", wsZmax := ← jint p "wsZmax" }

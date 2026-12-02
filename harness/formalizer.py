@@ -26,7 +26,7 @@ Types (already defined, do not redefine):
              -- plate* = the target container (rim centre x/y, rim z), tableZ = support,
              -- rimR = opening radius, rimD = depth, floorZ = container floor height
   Plan    := { graspX graspY graspZ liftZ placeX placeY placeZ offX offY offZ : Int }
-  Params  := { wOpen wClosed gripN rPlace liftMin clearance placeSlack
+  Params  := { wOpen wClosed gripN rPlace liftMin clearance placeSlack fingerDrop
                wsXmin wsXmax wsYmin wsYmax wsZmin wsZmax : Int }
 
 Helpers: Iv.sub a b, Iv.add a b, Iv.absHi a (max |x| over the interval),
@@ -47,6 +47,9 @@ PLANNER_DOC = '''
 Parameter meanings (important):
   k.rPlace is the container opening radius in mm (e.g. 50) -- use it for
   'the object fits inside the opening'.
+  k.fingerDrop is the fingertip extent below the end-effector (22 mm): a
+  grasp at height z puts fingertips at z - fingerDrop, so the EEF must stay
+  above tableZ + fingerDrop.
   k.placeSlack is only 8 mm of bookkeeping slack for jitter; it is NOT a task
   tolerance. Do not require alignment tighter than k.rPlace, and never tighter
   than the belief interval itself.

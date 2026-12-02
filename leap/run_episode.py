@@ -48,7 +48,7 @@ def build_plan(beliefs, dz, dx=0.0, dy=0.0, drop=0.02, pdx=0.0, pdy=0.0):
     plate_top = mid(beliefs.plate_z)
     table = mid(beliefs.table_z)
     lift = max(table + 0.15, top + 0.10, plate_top + 0.05)
-    grasp = max(top + dz, table + 0.005)
+    grasp = max(top + dz, table + 0.022)
     return {
         'graspX': round(1000 * (bx + dx)), 'graspY': round(1000 * (by + dy)),
         'graspZ': round(1000 * grasp), 'liftZ': round(1000 * lift),
