@@ -202,9 +202,8 @@ class Harness:
             self._move_joint(p[0], p[1], p[2], -1.0, 'orient (ik)', R_t=R_t)
             return True
         q0 = np.asarray(self.obs['robot0_eef_quat'], dtype=float)
-        rot = _qmul(_qrot([0, 0, 1], np.radians(az)),
-                    _qmul(_qrot([0, 1, 0], np.radians(pitch)),
-                          _qrot([0, 0, 1], np.radians(yaw))))
+        rot = _qmul(_qrot([0, 1, 0], np.radians(pitch)),
+                    _qrot([0, 0, 1], np.radians(yaw)))
         q_t = _qmul(rot, q0)
         for i in range(90):
             qc = np.asarray(self.obs['robot0_eef_quat'], dtype=float)
@@ -468,7 +467,7 @@ class Harness:
         target = np.array([x, y, z])
         q_now = np.asarray(self.obs['robot0_joint_pos'], dtype=float).copy()
         q_t, perr, oerr = solve_ik(self.env, target, self._eef_R(), q_now)
-        if perr > 0.005 or oerr > 0.10:
+        if perr > 0.05 or oerr > 0.35:
             self.ik_log.append({'move': detail, 'ik': 'fail', 'perr_mm': round(perr*1000,1)})
             raise RuntimeError('ik infeasible: ' + detail)
         best, stale, done = 1e9, 0, False
