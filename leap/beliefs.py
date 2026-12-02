@@ -62,6 +62,8 @@ def _mask_points(packet, pid, zmin=0.85, zmax=1.35, pct=(5, 95)):
 def estimate(packet, bowl_id, plate_id, table_z=0.9, width_slack=0.006,
              z_slack=0.008, pos_slack=0.006, mass=(0.09, 0.11), mu=(0.45, 0.55)):
     """Build beliefs from one agentview packet and two mask ids."""
+    if bowl_id == 0 or plate_id == 0:
+        return None
     calibrate(packet, table_z)
     zmin, zmax = table_z - 0.05, table_z + 0.50
     bp = _mask_points(packet, bowl_id, zmin=zmin, zmax=zmax)
@@ -88,6 +90,10 @@ def estimate(packet, bowl_id, plate_id, table_z=0.9, width_slack=0.006,
     tcx, tcy = float(rim[:, 0].mean()), float(rim[:, 1].mean())
     radius = float(np.max(np.linalg.norm(rim[:, :2] - np.array([tcx, tcy]), axis=1)))
     rim_z = zmax_t
+    if radius < 0.02 or radius > 0.40:
+        return None
+    if abs(rim_z - table_z) > 1.0:
+        return None
     return Beliefs(
         bowl_x=(cx - pos_slack, cx + pos_slack),
         bowl_y=(cy - pos_slack, cy + pos_slack),

@@ -26,10 +26,6 @@ def mask_of_body(env, packet, name, max_px=None):
             return float(_np.linalg.norm(c - P))
         hits.sort(key=_dist)
         return int(hits[0])
-    if max_px is not None:
-        # the container is only accepted when the segmenter named it; otherwise
-        # report 'unknown' instead of falling back to a neighbouring object
-        return 0
     sim, m = env.sim, env.sim.model
     P = sim.data.body_xpos[m.body_name2id(name)]
     v = packet.T_wc[:3, :3].T @ (P - packet.T_wc[:3, 3])
