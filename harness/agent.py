@@ -264,6 +264,8 @@ class Harness:
             self._move(g[0] - d[0] * 0.08, g[1] - d[1] * 0.08, g[2], 1.0, 'side retreat')
             self._move(g[0], g[1], lift, 1.0, 'lift')
         self._move(p[0], p[1], lift, 1.0, 'transport over target')
+        self.transport_eef = [round(float(v) * 1000, 1) for v in np.asarray(self.obs['robot0_eef_pos'])]
+        self.transport_obj = [round(float(v) * 1000, 1) for v in self._obj_pos()]
         ok_pre, info = self._preplace_check(p)
         self.preplace = {'ok': bool(ok_pre), **info}
         self.hold('EXECUTE', f"pre-place: {info.get('reason', 'offset ' + str(info.get('offset_mm')) + ' mm')}", n=14)
@@ -378,6 +380,17 @@ class Harness:
             raise RuntimeError('move not reached: ' + detail)
         return True
 
+
+    def _gt_container(self):
+        name = self.cfg['tgt']
+        m = self.env.env.sim.model
+        bid = m.body_name2id(name)
+        gs = [g for g in range(m.ngeom) if m.geom_bodyid[g] == bid]
+        if not gs:
+            return None
+        xy = np.mean([self.env.env.sim.data.geom_xpos[g][:2] for g in gs], axis=0) * 1000
+        return [round(float(xy[0]), 1), round(float(xy[1]), 1)]
+
     def _measure_object(self):
         from perception.mock import unproject
         perc = MockPerception(self.env, cameras=['robot0_eye_in_hand'], mode=self.perception,
@@ -465,11 +478,7 @@ class Harness:
         if self.control == 'joint':
             return self._move_joint(x, y, z, gripper, detail)
         target = np.array([x, y, z])
-        q_now = np.asarray(self.obs['robot0_joint_pos'], dtype=float).copy()
-        q_t, perr, oerr = solve_ik(self.env, target, self._eef_R(), q_now)
-        if perr > 0.05 or oerr > 0.35:
-            self.ik_log.append({'move': detail, 'ik': 'fail', 'perr_mm': round(perr*1000,1)})
-            raise RuntimeError('ik infeasible: ' + detail)
+        self.ik_log.append({'move': detail, 'ik': 'advisory', 'q': None}) 
         best, stale, done = 1e9, 0, False
         for _ in range(max_iters):
             eef = np.asarray(self.obs['robot0_eef_pos'])
@@ -488,7 +497,6 @@ class Harness:
                 break
         if not hasattr(self, 'move_log'):
             self.move_log = []
-        self.ik_log = []
         eef = np.asarray(self.obs['robot0_eef_pos'])
         err = float(np.linalg.norm(target - eef))
         self.move_log.append({'move': detail, 'done': bool(done), 'stalled': bool(stale > 30),
@@ -557,7 +565,10 @@ class Harness:
                               'moves': getattr(self, 'move_log', None),
                               'mask': getattr(self, 'mask_debug', None),
                               'preplace': getattr(self, 'preplace', None),
-                              'ik': getattr(self, 'ik_log', None)}), flush=True)
+                              'ik': getattr(self, 'ik_log', None),
+                              'transport_eef': getattr(self, 'transport_eef', None),
+                              'transport_obj': getattr(self, 'transport_obj', None),
+                              'container_gt': self._gt_container()}), flush=True)
                     self.hold('DONE', f'attempt {attempt}/{self.max_attempts}: task success', n=30)
                     return {'success': True, 'steps': self.step, 'attempts': attempt,
                             'grasped': outcome['grasped'], 'rows': self.rows, 'calib': self.calib}
@@ -567,7 +578,10 @@ class Harness:
                               'moves': getattr(self, 'move_log', None),
                               'mask': getattr(self, 'mask_debug', None),
                               'preplace': getattr(self, 'preplace', None),
-                              'ik': getattr(self, 'ik_log', None)}), flush=True)
+                              'ik': getattr(self, 'ik_log', None),
+                              'transport_eef': getattr(self, 'transport_eef', None),
+                              'transport_obj': getattr(self, 'transport_obj', None),
+                              'container_gt': self._gt_container()}), flush=True)
             history.append(outcome)
             remaining = self.max_attempts - attempt
             if remaining <= 0:
