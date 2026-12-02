@@ -17,7 +17,14 @@ def mask_of_body(env, packet, name, max_px=None):
     labels = getattr(packet, 'labels', {}) or {}
     hits = [i for i, n in labels.items() if n == name]
     if hits:
-        hits.sort(key=lambda i: int((packet.masks == i).sum()), reverse=True)
+        import numpy as _np
+        from perception.mock import unproject as _unproject
+        P = env.sim.data.body_xpos[env.sim.model.body_name2id(name)]
+        def _dist(i):
+            vv, uu = _np.where(packet.masks == i)
+            c = _unproject(packet, _np.stack([uu, vv], axis=1)).mean(axis=0)
+            return float(_np.linalg.norm(c - P))
+        hits.sort(key=_dist)
         return int(hits[0])
     sim, m = env.sim, env.sim.model
     P = sim.data.body_xpos[m.body_name2id(name)]
