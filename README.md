@@ -15,7 +15,7 @@ executor runs it in a LIBERO-PRO scene.
 
 ## Configuration
 
-No endpoint or key is stored in the repository. Set:
+Set:
 
 ```
 LEAP_LLM_BASE   OpenAI-compatible base URL
