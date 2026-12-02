@@ -37,7 +37,12 @@ def mask_of_body(env, packet, name, max_px=None):
         d = float(_np.linalg.norm(c - P))
         if d < best:
             best, best_id = d, int(pid)
-    return best_id if best < 0.2 else fallback
+    radius = 0.35 if max_px is not None else 0.2
+    if best < radius:
+        return best_id
+    if max_px is not None and fallback != 0 and int((packet.masks == fallback).sum()) > max_px:
+        return 0
+    return fallback
 
 
 def build_plan(beliefs, dz, dx=0.0, dy=0.0, drop=0.06, pdx=0.0, pdy=0.0, lift_extra=0.0,
