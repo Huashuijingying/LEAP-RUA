@@ -53,6 +53,9 @@ structure Params where
   placeSlack : Int
   /-- Fingertip extent below the end-effector (mm). -/
   fingerDrop : Int
+  /-- Release-height window above the container rim (mm). -/
+  dropMin : Int
+  dropMax : Int
   wsXmin : Int
   wsXmax : Int
   wsYmin : Int
@@ -100,6 +103,7 @@ def bowlOnPlate (s : Scene) (p : Plan) (k : Params) : List Row :=
   , ⟨"grasp_friction", hold - weight⟩
   , ⟨"place_distance", k.rPlace - cheb⟩
   , ⟨"lift_height", liftRow⟩
+  , ⟨"release_window", min (p.placeZ - s.plateZ.hi - k.dropMin) (s.plateZ.hi + k.dropMax - p.placeZ)⟩
   , ⟨"transport_clearance", clearRow⟩
   , ⟨"workspace", wsMin⟩
   ]

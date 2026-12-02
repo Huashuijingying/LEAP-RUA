@@ -29,7 +29,7 @@ def search(beliefs, params=None, budget=260, coarse_only=False):
         return best
 
     for gz in (-0.02, -0.05, -0.08):
-        for drop in (0.02, 0.05, 0.08, 0.12):
+        for drop in (0.015, 0.04, 0.07, 0.10, 0.12):
             for gx, gy in itertools.product((-0.008, 0.0, 0.008), repeat=2):
                 consider(gx, gy, gz, drop, 0.0, 0.0)
                 if evals >= budget:
