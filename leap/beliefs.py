@@ -1,0 +1,108 @@
+"""Turn mock-perception packets into interval beliefs (metres)."""
+from dataclasses import dataclass
+import numpy as np
+from perception.mock import unproject
+
+
+@dataclass
+class Beliefs:
+    bowl_x: tuple
+    bowl_y: tuple
+    bowl_z: tuple
+    bowl_w: tuple
+    bowl_m: tuple
+    mu: tuple
+    plate_x: tuple
+    plate_y: tuple
+    plate_z: tuple
+    table_z: tuple
+    rim_r: tuple = (0.0, 0.0)
+    rim_d: tuple = (0.0, 0.0)
+    floor_z: tuple = (0.0, 0.0)
+
+    def as_mm(self):
+        """Checker units: lengths mm, mass g, friction milli."""
+        f = lambda t: [int(round(1000 * t[0])), int(round(1000 * t[1]))]
+        return {
+            'bowlX': f(self.bowl_x), 'bowlY': f(self.bowl_y), 'bowlZ': f(self.bowl_z),
+            'bowlW': [int(round(1000 * self.bowl_w[0])), int(round(1000 * self.bowl_w[1]))],
+            'bowlM': [int(round(1000 * self.bowl_m[0])), int(round(1000 * self.bowl_m[1]))],
+            'mu': [int(round(1000 * self.mu[0])), int(round(1000 * self.mu[1]))],
+            'plateX': f(self.plate_x), 'plateY': f(self.plate_y),
+            'plateZ': f(self.plate_z), 'tableZ': f(self.table_z),
+            'rimR': f(self.rim_r), 'rimD': f(self.rim_d), 'floorZ': f(self.floor_z),
+        }
+
+    def collapse(self):
+        """Point-belief baseline: every interval becomes its midpoint."""
+        mid = lambda t: ((t[0] + t[1]) / 2.0, (t[0] + t[1]) / 2.0)
+        return Beliefs(*[mid(getattr(self, f)) for f in (
+            'bowl_x', 'bowl_y', 'bowl_z', 'bowl_w', 'bowl_m', 'mu',
+            'plate_x', 'plate_y', 'plate_z', 'table_z', 'rim_r', 'rim_d', 'floor_z')])
+
+
+def _mask_points(packet, pid, zmin=0.85, zmax=1.35, pct=(5, 95)):
+    vv, uu = np.where(packet.masks == pid)
+    if len(uu) < 10:
+        return None
+    pts = unproject(packet, np.stack([uu, vv], axis=1))
+    pts = pts[(pts[:, 2] > zmin) & (pts[:, 2] < zmax)]
+    if len(pts) < 10:
+        return None
+    lo = np.percentile(pts, pct[0], axis=0)
+    hi = np.percentile(pts, pct[1], axis=0)
+    return pts, lo, hi
+
+
+def estimate(packet, bowl_id, plate_id, table_z=0.9, width_slack=0.006,
+             z_slack=0.008, pos_slack=0.006, mass=(0.09, 0.11), mu=(0.45, 0.55)):
+    """Build beliefs from one agentview packet and two mask ids."""
+    zmin, zmax = table_z - 0.05, table_z + 0.50
+    bp = _mask_points(packet, bowl_id, zmin=zmin, zmax=zmax)
+    pp = _mask_points(packet, plate_id, zmin=zmin, zmax=zmax)
+    if bp is None or pp is None:
+        return None
+    pts, blo, bhi = bp
+    zcut = np.percentile(pts[:, 2], 80)
+    top_pts = pts[pts[:, 2] >= zcut]
+    cx, cy = float(top_pts[:, 0].mean()), float(top_pts[:, 1].mean())
+    width = float(bhi[1] - blo[1])   # closing axis of a top-down grasp
+    top = float(np.percentile(pts[:, 2], 90))
+    zmax_t = float(pp[0][:, 2].max())
+    rim = pp[0][pp[0][:, 2] > zmax_t - 0.01]
+    tcx, tcy = float(rim[:, 0].mean()), float(rim[:, 1].mean())
+    radius = float(np.max(np.linalg.norm(rim[:, :2] - np.array([tcx, tcy]), axis=1)))
+    rim_z = zmax_t
+    return Beliefs(
+        bowl_x=(cx - pos_slack, cx + pos_slack),
+        bowl_y=(cy - pos_slack, cy + pos_slack),
+        bowl_z=(top - z_slack, top + z_slack),
+        bowl_w=(width - width_slack, width + width_slack),
+        bowl_m=mass,
+        mu=mu,
+        plate_x=(tcx - pos_slack, tcx + pos_slack),
+        plate_y=(tcy - pos_slack, tcy + pos_slack),
+        plate_z=(rim_z - z_slack, rim_z + z_slack),
+        table_z=(table_z - 0.004, table_z + 0.004),
+        rim_r=(radius - 0.008, radius + 0.008),
+        rim_d=(rim_z - table_z - 0.01, rim_z - table_z + 0.01),
+        floor_z=(table_z - 0.004, table_z + 0.004),
+    )
+
+
+def combine_beliefs(bs, pos_margin=0.004, size_margin=0.002):
+    """Median over observations, half-width from the observed spread (2.5*MAD)."""
+    def agg(vals, margin):
+        c = float(np.median(vals))
+        mad = float(np.median(np.abs(np.asarray(vals) - c)))
+        half = max(2.5 * mad, margin)
+        return (c - half, c + half)
+    fields = ['bowl_x', 'bowl_y', 'bowl_z', 'bowl_w', 'plate_x', 'plate_y', 'plate_z',
+              'rim_r', 'rim_d', 'floor_z', 'table_z']
+    out = {}
+    for f in fields:
+        mids = [0.5 * (getattr(b, f)[0] + getattr(b, f)[1]) for b in bs]
+        out[f] = agg(mids, size_margin if f in ('bowl_w', 'rim_r', 'rim_d') else pos_margin)
+    out['bowl_m'] = bs[-1].bowl_m
+    out['mu'] = bs[-1].mu
+    return Beliefs(**out)

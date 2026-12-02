@@ -1,0 +1,118 @@
+"""LLM writes the Lean family, then lake compiles it."""
+import os
+import re
+import shutil
+import subprocess
+import time
+from harness.llm import chat, MODEL
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ACTIVE = os.path.join(ROOT, 'lean', 'Feasible', 'Active.lean')
+DEFAULT = os.path.join(ROOT, 'lean', 'Feasible', 'Active.default.lean')
+
+API_DOC = '''
+You write Lean 4 for a robot action-family checker. The file must define:
+
+  def activeFamily (s : Scene) (p : Plan) (k : Params) : List Row
+
+inside `namespace Feasible`, importing `Feasible.BowlOnPlate`.
+
+Types (already defined, do not redefine):
+  Iv      := { lo : Int, hi : Int }                    -- interval, mm / g / mN / milli
+  Row     := { name : String, lower : Int }            -- lower >= 0 means the row holds
+  Scene   := { bowlX bowlY bowlZ bowlW bowlM mu plateX plateY plateZ tableZ
+               rimR rimD floorZ : Iv }
+             -- bowl* = the manipulated object (position, top z, width, mass),
+             -- plate* = the target container (rim centre x/y, rim z), tableZ = support,
+             -- rimR = opening radius, rimD = depth, floorZ = container floor height
+  Plan    := { graspX graspY graspZ liftZ placeX placeY placeZ offX offY offZ : Int }
+  Params  := { wOpen wClosed gripN rPlace liftMin clearance placeSlack
+               wsXmin wsXmax wsYmin wsYmax wsZmin wsZmax : Int }
+
+Helpers: Iv.sub a b, Iv.add a b, Iv.absHi a (max |x| over the interval),
+Iv.absLo a, Row.admitted r, and the reference family
+`bowlOnPlate s p k : List Row` (imported) which encodes: grasp width open/closed,
+friction 2*mu*N >= m*g, placement, lift, transport clearance, workspace.
+
+Rules:
+- Return ONE Lean file in a ```lean code block, nothing else.
+- Keep the signature exactly; use only Int arithmetic (no Float, no Mathlib).
+- Every row must be a lower bound over the belief intervals (use Iv.absHi,
+  s.bowlW.hi, etc.). A row with lower >= 0 certifies.
+- You may call bowlOnPlate and append task-specific rows, or write rows yourself.
+- The goal row must express the task goal explicitly.
+'''
+
+PLANNER_DOC = '''
+Parameter meanings (important):
+  k.rPlace is the container opening radius in mm (e.g. 50) -- use it for
+  'the object fits inside the opening'.
+  k.placeSlack is only 8 mm of bookkeeping slack for jitter; it is NOT a task
+  tolerance. Do not require alignment tighter than k.rPlace, and never tighter
+  than the belief interval itself.
+  The target's believed position is an interval of half-width about 20 mm:
+  even a perfectly centred release can be 20 mm from the true centre, so a row
+  like (k.placeSlack - |place - target|) is infeasible by construction.
+
+Coordinates (important): all plan and scene numbers are millimetres in the robot-base
+frame. The workspace rows must use k.wsXmin/k.wsXmax/k.wsYmin/k.wsYmax/
+k.wsZmin/k.wsZmax (the harness fills these per task; floor scenes have tableZ at 0
+and x/y around +-300). Never hardcode workspace numbers.
+
+Planner convention (important):
+  The solver is a fixed waypoint planner. It grasps the object at its centre,
+  lifts to p.liftZ, moves over the container rim centre, releases at
+  p.placeZ = rim + drop (drop is 20-80 mm depending on the task), then retreats.
+  p.placeZ is the GRIPPER height at release, not the object's resting height;
+  the object falls from there. So an in-container goal must be stated on the
+  release pose: release above the rim, footprint aligned with the opening.
+  Do not require the object's final height to equal the container floor.
+'''
+
+
+def _extract(text):
+    m = re.search(r'```(?:lean)?\s*(.*?)```', text, re.S)
+    body = m.group(1) if m else text
+    return body.strip() + chr(10)
+
+
+def _build():
+    env = dict(os.environ)
+    env['PATH'] = os.path.expanduser('~/.elan/bin') + ':' + env.get('PATH', '')
+    t0 = time.time()
+    r = subprocess.run(['lake', 'build', 'check'], cwd=os.path.join(ROOT, 'lean'),
+                       capture_output=True, text=True, env=env)
+    return r.returncode == 0, time.time() - t0, (r.stderr or r.stdout)[-1500:]
+
+
+def write_family(instruction, beliefs_mm, history=None, hint='', max_retries=2, timeout=420):
+    if os.path.exists(DEFAULT) and not os.path.exists(DEFAULT + '.bak'):
+        shutil.copy(ACTIVE, DEFAULT)
+    base = open(DEFAULT).read() if os.path.exists(DEFAULT) else open(ACTIVE).read()
+    scene = ', '.join(f'{k}={v}' for k, v in beliefs_mm.items())
+    prompt = (f'Task: {instruction}' + chr(10) + f'Beliefs (mm/g): {scene}' + chr(10))
+    if history:
+        prompt += 'Execution attempts so far: ' + __import__('json').dumps(history[-4:]) + chr(10)
+    if hint:
+        prompt += 'Hint from the agent (act on it): ' + hint + chr(10)
+    prompt += 'Write the family. Encode the task goal explicitly.'
+    log = []
+    for attempt in range(max_retries + 1):
+        text, usage, dt = chat([
+            {'role': 'system', 'content': API_DOC + chr(10) + PLANNER_DOC},
+            {'role': 'user', 'content': prompt}], timeout=timeout)
+        src = _extract(text)
+        with open(ACTIVE, 'w') as f:
+            f.write(src)
+        ok, build_s, err = _build()
+        log.append({'attempt': attempt, 'llm_s': round(dt, 1), 'build_s': round(build_s, 2),
+                    'ok': ok, 'usage': usage, 'src': src, 'err': err if not ok else ''})
+        if ok:
+            return {'ok': True, 'attempts': log, 'source': src, 'build_s': build_s,
+                    'llm_s': dt, 'usage': usage, 'model': MODEL}
+        prompt = (f'The Lean file failed to compile:' + chr(10) + err[:1200] + chr(10) +
+                  'Fix it and return the whole file again in a ```lean block.')
+    with open(ACTIVE, 'w') as f:
+        f.write(base)
+    ok, build_s, err = _build()
+    return {'ok': False, 'attempts': log, 'fallback_build_s': build_s, 'model': MODEL}

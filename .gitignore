@@ -1,0 +1,12 @@
+.venv/
+scratch/
+tech_report/
+__pycache__/
+*.pyc
+harness/out/
+perception/out/
+leap/out/
+lean/.lake/
+*.mp4
+*.log
+.pytest_cache/

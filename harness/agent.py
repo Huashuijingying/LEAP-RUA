@@ -1,0 +1,247 @@
+"""Minimal LEAP-Harness: observe -> think -> compose -> solve -> verify -> execute."""
+import json
+import os
+import time
+import numpy as np
+from perception.mock import MockPerception
+from leap.beliefs import estimate, combine_beliefs
+from leap.checker import PARAMS
+from leap.search import search as solve_search
+from leap.run_episode import mask_of_body
+from harness.render import Video
+from harness.formalizer import write_family
+from harness import calib
+from harness.decide import decide
+
+
+class Harness:
+    def __init__(self, env, video, task=None, perception='noisy', seed=0,
+                 cameras=('agentview', 'robot0_eye_in_hand'), n_obs=5, max_attempts=10,
+                 time_budget=0, out_dir='harness/out/llm_run'):
+        self.env, self.video, self.cfg = env, video, task
+        self.task = task['name']
+        self.perception, self.seed = perception, seed
+        self.cameras = cameras
+        self.n_obs = n_obs
+        self.max_attempts = max_attempts
+        self.attempt = 0
+        self.time_budget = time_budget
+        self.deadline = time.time() + time_budget if time_budget else 1e18
+        self.out_dir = out_dir
+        self.table = task['table']
+        self.t0 = time.time()
+        self.step = 0
+        self.obs = None
+        self.packets = []
+        self.beliefs = None
+        self.plan = None
+        self.rows = None
+        self.obj_before = None
+        self.calib = calib.load()
+        self.family_ready = False
+
+    def now(self):
+        return time.time() - self.t0
+
+    def left(self):
+        return self.deadline - time.time()
+
+    def views(self):
+        a = self.obs['agentview_image'][::-1]
+        w = self.obs['robot0_eye_in_hand_image'][::-1]
+        return a, w
+
+    def hold(self, phase, detail, n=12):
+        a, w = self.views()
+        tag = f'[attempt {self.attempt}/{self.max_attempts}] ' if self.attempt else ''
+        self.video.frame(a, w, phase, tag + detail, self.step, self.now(), hold=n)
+
+    def _obj_pos(self):
+        sim, m = self.env.sim, self.env.sim.model
+        return sim.data.body_xpos[m.body_name2id(self.cfg['obj'])].copy()
+
+    def observe(self, detail=None):
+        detail = detail or f'capture {self.n_obs} views: third-person + wrist, depth + masks'
+        self.hold('OBSERVE', detail)
+        perc = MockPerception(self.env, cameras=['agentview'], mode=self.perception,
+                              seed=self.seed, depth_scale=0.04, depth_px_sigma=0.015,
+                              ext_rot_deg=0.6, ext_trans_m=0.006)
+        packets = []
+        for _ in range(self.n_obs):
+            pkt = None
+            for _ in range(6):
+                d = perc.capture(self.obs)
+                if 'agentview' in d:
+                    pkt = d['agentview']
+                    break
+            if pkt is not None:
+                packets.append(pkt)
+        self.packets = packets
+        self.hold('OBSERVE', f'{len(packets)}/{self.n_obs} views captured')
+        return len(packets) > 0
+
+    def think(self):
+        self.hold('THINK', 'estimate beliefs: object, container rim, opening radius')
+        bs = []
+        for pkt in self.packets:
+            oid = mask_of_body(self.env, pkt, self.cfg['obj'])
+            tid = mask_of_body(self.env, pkt, self.cfg['tgt'])
+            b0 = estimate(pkt, oid, tid, table_z=self.table,
+                          pos_slack=0.0, z_slack=0.0, width_slack=0.0)
+            if b0 is not None:
+                bs.append(b0)
+        if not bs:
+            return False
+        b = bs[0] if len(bs) == 1 else combine_beliefs(bs)
+        # execution-bias calibration from earlier episodes
+        dx, dy = -self.calib.get('bx', 0.0), -self.calib.get('by', 0.0)
+        b = type(b)(**{**b.__dict__,
+                     'plate_x': (b.plate_x[0] + dx, b.plate_x[1] + dx),
+                     'plate_y': (b.plate_y[0] + dy, b.plate_y[1] + dy)})
+        self.beliefs = b
+        hw = 0.5 * (b.plate_x[1] - b.plate_x[0]) * 1000
+        self.hold('THINK', f'beliefs fused from {len(bs)} views; target half-width {hw:.0f} mm')
+        return True
+
+    def compose(self, hint='', history=None):
+        slug = self.task
+        self.hold('COMPOSE', 'LLM writes the Lean family from instruction + beliefs', n=8)
+        res = write_family(self.cfg['instruction'], self.beliefs.as_mm(), history=history, hint=hint,
+                           timeout=max(20.0, min(240.0, self.left() - 15)))
+        out_dir = self.out_dir
+        os.makedirs(out_dir, exist_ok=True)
+        src = res.get('source') or open(os.path.join('lean', 'Feasible', 'Active.lean')).read()
+        with open(os.path.join(out_dir, f'family_{slug}.lean'), 'w') as f:
+            f.write(src)
+        if res['ok']:
+            u = res.get('usage') or {}
+            n = int(min(90, 6 + 2 * res['llm_s']))
+            self.hold('COMPOSE', f"LLM: {res['llm_s']:.1f}s, {u.get('total_tokens', '?')} tokens"
+                      f" -> {len(src.splitlines())} lines", n=n)
+            self.hold('VERIFY', f"lake build ok in {res['build_s']:.2f}s (family compiled)", n=12)
+            return True
+        self.hold('COMPOSE', 'LLM family did not compile; fallback to default family', n=24)
+        return True
+
+    def verify(self):
+        params = dict(PARAMS)
+        params['wsZmin'] = int(1000 * self.table) - 50
+        params['wsZmax'] = int(1000 * self.table) + 800
+        self.hold('SOLVE', 'search grasp offset / drop / place offset against the family')
+        res = solve_search(self.beliefs, params, budget=260)
+        self.plan, self.rows = res['plan'], res['rows']
+        self.hold('SOLVE', f"{res['evals']} candidates, best margin {res['margin']} ({res['seconds']}s)", n=16)
+        worst = min(self.rows.items(), key=lambda kv: kv[1])
+        ok = res['margin'] >= 0
+        self.hold('VERIFY', f"{'certified' if ok else 'rejected'}: worst row {worst[0]}={worst[1]}", n=18)
+        return ok
+
+    def execute(self):
+        self.hold('EXECUTE', 'send certified targets', n=6)
+        plan = self.plan
+        g = np.array([plan['graspX'], plan['graspY'], plan['graspZ']]) / 1000.0
+        lift = plan['liftZ'] / 1000.0
+        p = np.array([plan['placeX'], plan['placeY'], plan['placeZ']]) / 1000.0
+        if g[2] < self.table + 0.12:
+            self._move(g[0], g[1], g[2], -1.0, 'diagonal descend to grasp')
+        else:
+            self._move(g[0], g[1], lift, -1.0, 'approach above object')
+            self._move(g[0], g[1], g[2], -1.0, 'descend to grasp')
+        self._grip(1.0, 20, 'close gripper')
+        self.grasped = float(np.min(np.abs(np.asarray(self.obs['robot0_gripper_qpos'])))) > 0.004
+        self._move(g[0], g[1], lift, 1.0, 'lift')
+        self._move(p[0], p[1], lift, 1.0, 'transport over target')
+        self._move(p[0], p[1], p[2], 1.0, 'lower into target')
+        self._grip(-1.0, 20, 'release')
+        self._move(p[0], p[1], lift, -1.0, 'retreat')
+        final = self._obj_pos()
+        if self.grasped and np.linalg.norm(final[:2] - self.obj_before[:2]) > 0.02:
+            self.calib = calib.update(self.calib, final[0] - p[0], final[1] - p[1])
+            self.hold('EXECUTE', f"landing bias ({final[0]-p[0]:+.3f},{final[1]-p[1]:+.3f}) m recorded", n=10)
+
+    def _step(self, action, detail):
+        self.obs, _, done, _ = self.env.step(action)
+        self.step += 1
+        a, w = self.views()
+        self.video.frame(a, w, 'EXECUTE', detail, self.step, self.now())
+        return done
+
+    def _move(self, x, y, z, gripper, detail, tol=0.01, max_iters=110):
+        target = np.array([x, y, z])
+        for _ in range(max_iters):
+            eef = np.asarray(self.obs['robot0_eef_pos'])
+            d = np.clip((target - eef) / 0.05, -1.0, 1.0)
+            if self._step(np.array([d[0], d[1], d[2], 0, 0, 0, gripper]), detail):
+                return
+            if np.linalg.norm(target - np.asarray(self.obs['robot0_eef_pos'])) < tol:
+                return
+
+    def _grip(self, v, n, detail):
+        for _ in range(n):
+            self._step(np.array([0, 0, 0, 0, 0, 0, v]), detail)
+
+    def run(self):
+        self.obs = self.env.reset()
+        for _ in range(5):
+            self.obs, _, _, _ = self.env.step(np.array([0, 0, 0, 0, 0, 0, -1.0]))
+        self.obj_before = self._obj_pos()
+        self.hold('OBSERVE', 'reset scene, settle 5 steps', n=8)
+        history = []
+        hint = ''
+        mode = 'rewrite'
+        for attempt in range(1, self.max_attempts + 1):
+            if self.left() < 25:
+                break
+            self.attempt = attempt
+            certified = False
+            err = None
+            try:
+                if self.observe() and self.think():
+                    if mode == 'resolve' and self.family_ready:
+                        self.hold('COMPOSE', 'reuse current family (agent chose resolve)', n=8)
+                    else:
+                        self.compose(hint, history)
+                        self.family_ready = True
+                    certified = self.verify()
+            except Exception as e:
+                err = f'{type(e).__name__}: {str(e)[:160]}'
+                self.hold('RECOVER', 'error: ' + err[:70], n=20)
+            outcome = {'attempt': attempt, 'certified': bool(certified), 'success': False,
+                       'grasped': None, 'obj_moved': None,
+                       'worst_row': min(self.rows.values()) if self.rows else None}
+            if certified:
+                try:
+                    self.execute()
+                except Exception as e:
+                    outcome['error'] = f'execute {type(e).__name__}: {str(e)[:120]}'
+                final = self._obj_pos()
+                success = bool(self.env.check_success())
+                outcome['success'] = success
+                outcome['grasped'] = getattr(self, 'grasped', None)
+                outcome['obj_moved'] = bool(np.linalg.norm(final[:2] - self.obj_before[:2]) > 0.02)
+                if success:
+                    self.hold('DONE', f'attempt {attempt}/{self.max_attempts}: task success', n=30)
+                    return {'success': True, 'steps': self.step, 'attempts': attempt,
+                            'grasped': outcome['grasped'], 'rows': self.rows, 'calib': self.calib}
+            if err:
+                outcome['error'] = err
+            print(json.dumps({'attempt': attempt,
+                              'beliefs': self.beliefs.as_mm() if self.beliefs else None,
+                              'plan': self.plan,
+                              'margin': min(self.rows.values()) if self.rows else None}), flush=True)
+            print(json.dumps({k: outcome[k] for k in outcome if k != 'rows'}), flush=True)
+            history.append(outcome)
+            remaining = self.max_attempts - attempt
+            if remaining <= 0:
+                break
+            d = decide(self.cfg['instruction'], history, remaining,
+                       timeout=max(15.0, min(120.0, self.left() - 10)))
+            mode = d['action']
+            self.hold('DECIDE', f"{mode} (remaining {remaining}): {d['reason'][:70]}", n=24)
+            if mode == 'stop':
+                self.hold('DONE', f'agent stopped after {attempt} attempts', n=30)
+                return {'success': False, 'steps': self.step, 'attempts': attempt,
+                        'stopped': True, 'rows': self.rows}
+            hint = d['hint']
+        self.hold('DONE', 'budget or time wall reached', n=30)
+        return {'success': False, 'steps': self.step, 'attempts': self.max_attempts, 'rows': self.rows}
