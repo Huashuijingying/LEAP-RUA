@@ -40,14 +40,14 @@ def mask_of_body(env, packet, name):
     return best_id if best < 0.2 else fallback
 
 
-def build_plan(beliefs, dz, dx=0.0, dy=0.0, drop=0.06, pdx=0.0, pdy=0.0):
+def build_plan(beliefs, dz, dx=0.0, dy=0.0, drop=0.06, pdx=0.0, pdy=0.0, lift_extra=0.0):
     mid = lambda t: (t[0] + t[1]) / 2.0
     bx, by = mid(beliefs.bowl_x), mid(beliefs.bowl_y)
     px, py = mid(beliefs.plate_x), mid(beliefs.plate_y)
     top = mid(beliefs.bowl_z)
     plate_top = mid(beliefs.plate_z)
     table = mid(beliefs.table_z)
-    lift = max(table + 0.15, top + 0.10, plate_top + 0.05)
+    lift = max(table + 0.15, top + 0.10, plate_top + 0.03 + lift_extra)
     grasp = max(top + dz, beliefs.table_z[1] + 0.006)
     return {
         'graspX': round(1000 * (bx + dx)), 'graspY': round(1000 * (by + dy)),

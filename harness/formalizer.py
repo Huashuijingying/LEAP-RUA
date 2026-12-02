@@ -96,6 +96,11 @@ def write_family(instruction, beliefs_mm, history=None, hint='', max_retries=2, 
     prompt = (f'Task: {instruction}' + chr(10) + f'Beliefs (mm/g): {scene}' + chr(10))
     if history:
         prompt += 'Execution attempts so far: ' + __import__('json').dumps(history[-4:]) + chr(10)
+    if history:
+        bad = [h.get('binding') for h in history if h.get('binding') and h['binding']['value'] < 0]
+        if bad:
+            prompt += 'The verifier rejected the plan on these rows: ' + str(bad[-2:]) + chr(10)
+            prompt += 'Fix those rows or relax them; do not invent new numbers for workspace/rim.' + chr(10)
     if hint:
         prompt += 'Hint from the agent (act on it): ' + hint + chr(10)
     prompt += 'Write the family. Encode the task goal explicitly.'

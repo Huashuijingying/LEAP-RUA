@@ -17,6 +17,11 @@ executions. After each execution you see the outcome and must choose ONE action:
 Reply with JSON only, no prose:
 {"action": "resolve" or "rewrite" or "stop", "hint": "...", "reason": "..."}
 
+Each history entry carries the binding row that blocked certification
+(binding.row, binding.value) and the plan it was checked against. When you
+choose rewrite, name that row in the hint so the family writer can fix it; do
+not ask for a rewrite while no binding row is known.
+
 The hint is read by the next step (solver or family writer).'''
 
 

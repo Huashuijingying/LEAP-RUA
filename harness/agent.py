@@ -128,10 +128,11 @@ class Harness:
         params['wsZmin'] = int(1000 * self.table) - 50
         params['wsZmax'] = int(1000 * self.table) + 800
         self.hold('SOLVE', 'search grasp offset / drop / place offset against the family')
-        res = solve_search(self.beliefs, params, budget=260)
+        res = solve_search(self.beliefs, params, budget=420)
         self.plan, self.rows = res['plan'], res['rows']
         self.hold('SOLVE', f"{res['evals']} candidates, best margin {res['margin']} ({res['seconds']}s)", n=16)
         worst = min(self.rows.items(), key=lambda kv: kv[1])
+        self.binding = {'row': worst[0], 'value': worst[1]}
         ok = res['margin'] >= 0
         self.hold('VERIFY', f"{'certified' if ok else 'rejected'}: worst row {worst[0]}={worst[1]}", n=18)
         return ok
@@ -230,6 +231,7 @@ class Harness:
                 self.hold('RECOVER', 'error: ' + err[:70], n=20)
             outcome = {'attempt': attempt, 'certified': bool(certified), 'success': False,
                        'grasped': None, 'obj_moved': None,
+                       'binding': getattr(self, 'binding', None),
                        'worst_row': min(self.rows.values()) if self.rows else None}
             if certified:
                 try:
