@@ -361,13 +361,20 @@ class Harness:
 
     def _move(self, x, y, z, gripper, detail, tol=0.01, max_iters=110):
         target = np.array([x, y, z])
+        done = False
         for _ in range(max_iters):
             eef = np.asarray(self.obs['robot0_eef_pos'])
             d = np.clip((target - eef) / 0.05, -1.0, 1.0)
             if self._step(np.array([d[0], d[1], d[2], 0, 0, 0, gripper]), detail):
-                return
+                done = True
+                break
             if np.linalg.norm(target - np.asarray(self.obs['robot0_eef_pos'])) < tol:
-                return
+                break
+        if not hasattr(self, 'move_log'):
+            self.move_log = []
+        eef = np.asarray(self.obs['robot0_eef_pos'])
+        self.move_log.append({'move': detail, 'done': bool(done),
+                              'err_mm': round(float(np.linalg.norm(target - eef)) * 1000, 1)})
 
     def _grip(self, v, n, detail):
         for _ in range(n):
