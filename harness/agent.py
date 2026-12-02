@@ -11,6 +11,7 @@ from leap.run_episode import mask_of_body
 from harness.render import Video
 from harness.formalizer import write_family
 from harness import calib
+from leap.ik import solve_ik
 from harness.decide import decide
 
 
@@ -57,7 +58,7 @@ def _quat_matrix(q):
 class Harness:
     def __init__(self, env, video, task=None, perception='noisy', seed=0,
                  cameras=('agentview', 'robot0_eye_in_hand'), n_obs=5, max_attempts=10,
-                 time_budget=0, out_dir='harness/out/llm_run'):
+                 time_budget=0, out_dir='harness/out/llm_run', control='osc'):
         self.env, self.video, self.cfg = env, video, task
         self.task = task['name']
         self.perception, self.seed = perception, seed
@@ -78,6 +79,7 @@ class Harness:
         self.rows = None
         self.obj_before = None
         self.calib = calib.load()
+        self.control = control
         self.family_ready = False
 
     def now(self):
@@ -187,6 +189,17 @@ class Harness:
         return ok
 
     def _orient(self, yaw, pitch, az):
+        if self.control == 'joint':
+            R0 = self._eef_R()
+            rot = _qmul(_qrot([0, 0, 1], np.radians(az)),
+                        _qmul(_qrot([0, 1, 0], np.radians(pitch)),
+                              _qrot([0, 0, 1], np.radians(yaw))))
+            R_t = np.array([[1-2*(rot[1]**2+rot[2]**2), 2*(rot[0]*rot[1]-rot[2]*rot[3]), 2*(rot[0]*rot[2]+rot[1]*rot[3])],
+                            [2*(rot[0]*rot[1]+rot[2]*rot[3]), 1-2*(rot[0]**2+rot[2]**2), 2*(rot[1]*rot[2]-rot[0]*rot[3])],
+                            [2*(rot[0]*rot[2]-rot[1]*rot[3]), 2*(rot[1]*rot[2]+rot[0]*rot[3]), 1-2*(rot[0]**2+rot[1]**2)]]) @ R0
+            p = np.asarray(self.obs['robot0_eef_pos'], dtype=float)
+            self._move_joint(p[0], p[1], p[2], -1.0, 'orient (ik)', R_t=R_t)
+            return True
         q0 = np.asarray(self.obs['robot0_eef_quat'], dtype=float)
         rot = _qmul(_qrot([0, 0, 1], np.radians(az)),
                     _qmul(_qrot([0, 1, 0], np.radians(pitch)),
@@ -326,6 +339,41 @@ class Harness:
                 return False
         return True
 
+
+    def _eef_R(self):
+        x, y, z, w = np.asarray(self.obs['robot0_eef_quat'], dtype=float)
+        return np.array([
+            [1 - 2*(y*y + z*z), 2*(x*y - z*w), 2*(x*z + y*w)],
+            [2*(x*y + z*w), 1 - 2*(x*x + z*z), 2*(y*z - x*w)],
+            [2*(x*z - y*w), 2*(y*z + x*w), 1 - 2*(x*x + y*y)]])
+
+    def _step_joint(self, q, grip, detail):
+        self.obs, _, done, _ = self.env.step(np.concatenate([np.asarray(q), [grip]]))
+        self.step += 1
+        a, w = self.views()
+        self.video.frame(a, w, 'EXECUTE', detail, self.step, self.now())
+        return done
+
+    def _move_joint(self, x, y, z, gripper, detail, R_t=None):
+        p_t = np.array([x, y, z], dtype=float)
+        q0 = np.asarray(self.obs['robot0_joint_pos'], dtype=float).copy()
+        R = R_t if R_t is not None else self._eef_R()
+        q_t, perr, oerr = solve_ik(self.env, p_t, R, q0)
+        if perr > 0.005 or oerr > 0.10:
+            self.ik_log.append({'move': detail, 'ik': 'fail', 'perr_mm': round(perr*1000,1), 'oerr': round(oerr,3)})
+            raise RuntimeError('ik failed for ' + detail)
+        start = np.asarray(self.obs['robot0_eef_pos'], dtype=float)
+        n = max(14, int(np.linalg.norm(p_t - start) / 0.01))
+        for i in range(1, n + 1):
+            q = q0 + (q_t - q0) * (i / float(n))
+            if self._step_joint(q, gripper, detail):
+                break
+        err = float(np.linalg.norm(p_t - np.asarray(self.obs['robot0_eef_pos'])))
+        self.ik_log.append({'move': detail, 'ik': 'ok', 'err_mm': round(err*1000,1)})
+        if err >= 0.02:
+            raise RuntimeError('move not reached: ' + detail)
+        return True
+
     def _measure_object(self):
         from perception.mock import unproject
         perc = MockPerception(self.env, cameras=['robot0_eye_in_hand'], mode=self.perception,
@@ -410,6 +458,8 @@ class Harness:
         return done
 
     def _move(self, x, y, z, gripper, detail, tol=0.01, max_iters=110):
+        if self.control == 'joint':
+            return self._move_joint(x, y, z, gripper, detail)
         target = np.array([x, y, z])
         done = False
         for _ in range(max_iters):
@@ -422,11 +472,17 @@ class Harness:
                 break
         if not hasattr(self, 'move_log'):
             self.move_log = []
+        self.ik_log = []
         eef = np.asarray(self.obs['robot0_eef_pos'])
         self.move_log.append({'move': detail, 'done': bool(done),
                               'err_mm': round(float(np.linalg.norm(target - eef)) * 1000, 1)})
 
     def _grip(self, v, n, detail):
+        if self.control == 'joint':
+            q = np.asarray(self.obs['robot0_joint_pos'], dtype=float).copy()
+            for _ in range(n):
+                self._step_joint(q, v, detail)
+            return
         for _ in range(n):
             self._step(np.array([0, 0, 0, 0, 0, 0, v]), detail)
 
@@ -480,7 +536,8 @@ class Harness:
                     print(json.dumps({**{k: outcome[k] for k in outcome if k != 'rows'},
                               'moves': getattr(self, 'move_log', None),
                               'mask': getattr(self, 'mask_debug', None),
-                              'preplace': getattr(self, 'preplace', None)}), flush=True)
+                              'preplace': getattr(self, 'preplace', None),
+                              'ik': getattr(self, 'ik_log', None)}), flush=True)
                     self.hold('DONE', f'attempt {attempt}/{self.max_attempts}: task success', n=30)
                     return {'success': True, 'steps': self.step, 'attempts': attempt,
                             'grasped': outcome['grasped'], 'rows': self.rows, 'calib': self.calib}
@@ -489,7 +546,8 @@ class Harness:
             print(json.dumps({**{k: outcome[k] for k in outcome if k != 'rows'},
                               'moves': getattr(self, 'move_log', None),
                               'mask': getattr(self, 'mask_debug', None),
-                              'preplace': getattr(self, 'preplace', None)}), flush=True)
+                              'preplace': getattr(self, 'preplace', None),
+                              'ik': getattr(self, 'ik_log', None)}), flush=True)
             history.append(outcome)
             remaining = self.max_attempts - attempt
             if remaining <= 0:
