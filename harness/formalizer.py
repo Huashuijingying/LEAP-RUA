@@ -21,11 +21,15 @@ Types (already defined, do not redefine):
   Iv      := { lo : Int, hi : Int }                    -- interval, mm / g / mN / milli
   Row     := { name : String, lower : Int }            -- lower >= 0 means the row holds
   Scene   := { bowlX bowlY bowlZ bowlW bowlM mu plateX plateY plateZ tableZ
-               rimR rimD floorZ : Iv }
+               rimR rimD floorZ objWx objWy objYaw : Iv }
              -- bowl* = the manipulated object (position, top z, width, mass),
              -- plate* = the target container (rim centre x/y, rim z), tableZ = support,
-             -- rimR = opening radius, rimD = depth, floorZ = container floor height
-  Plan    := { graspX graspY graspZ liftZ placeX placeY placeZ offX offY offZ : Int }
+             -- rimR = opening radius, rimD = depth, floorZ = container floor height,
+             -- objWx/objWy = object extents along its own axes, objYaw = object yaw (deg)
+  Plan    := { graspX graspY graspZ liftZ placeX placeY placeZ offX offY offZ
+             graspYaw graspPitch approachAz : Int }
+             -- graspYaw/graspPitch/approachAz are degrees; pitch 0 = top-down,
+             -- 90 = horizontal; approachAz is the azimuth of the approach direction
   Params  := { wOpen wClosed gripN rPlace liftMin clearance placeSlack fingerDrop
                wsXmin wsXmax wsYmin wsYmax wsZmin wsZmax : Int }
 

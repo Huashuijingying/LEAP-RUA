@@ -57,7 +57,7 @@ def _quat_matrix(q):
 class Harness:
     def __init__(self, env, video, task=None, perception='noisy', seed=0,
                  cameras=('agentview', 'robot0_eye_in_hand'), n_obs=5, max_attempts=10,
-                 time_budget=0, out_dir='harness/out/llm_run', force_mode=None):
+                 time_budget=0, out_dir='harness/out/llm_run'):
         self.env, self.video, self.cfg = env, video, task
         self.task = task['name']
         self.perception, self.seed = perception, seed
@@ -65,7 +65,6 @@ class Harness:
         self.n_obs = n_obs
         self.max_attempts = max_attempts
         self.attempt = 0
-        self.force_mode = force_mode
         self.time_budget = time_budget
         self.deadline = time.time() + time_budget if time_budget else 1e18
         self.out_dir = out_dir
@@ -169,8 +168,7 @@ class Harness:
         params['wsZmin'] = int(1000 * self.table) - 50
         params['wsZmax'] = int(1000 * self.table) + 800
         self.hold('SOLVE', 'search grasp offset / drop / place offset against the family')
-        poses = [(0, self.force_mode)] if self.force_mode is not None else None
-        res = solve_search(self.beliefs, params, budget=1000, poses=poses)
+        res = solve_search(self.beliefs, params, budget=700, seed=self.seed, filter_fn=self._reachable)
         self.plan, self.rows = res['plan'], res['rows']
         self.hold('SOLVE', f"{res['evals']} candidates, best margin {res['margin']} ({res['seconds']}s)", n=16)
         worst = min(self.rows.items(), key=lambda kv: kv[1])
@@ -179,13 +177,13 @@ class Harness:
         self.hold('VERIFY', f"{'certified' if ok else 'rejected'}: worst row {worst[0]}={worst[1]}", n=18)
         return ok
 
-    def _orient(self, yaw_deg, mode):
+    def _orient(self, yaw, pitch, az):
         q0 = np.asarray(self.obs['robot0_eef_quat'], dtype=float)
-        rz = _qrot([0, 0, 1], np.radians(yaw_deg))
-        q_t = _qmul(rz, q0)
-        if mode == 1:
-            q_t = _qmul(_qrot([0, 1, 0], np.radians(90.0)), q_t)
-        for i in range(80):
+        rot = _qmul(_qrot([0, 0, 1], np.radians(az)),
+                    _qmul(_qrot([0, 1, 0], np.radians(pitch)),
+                          _qrot([0, 0, 1], np.radians(yaw))))
+        q_t = _qmul(rot, q0)
+        for i in range(90):
             qc = np.asarray(self.obs['robot0_eef_quat'], dtype=float)
             axis, ang = _qaxis(_qmul(q_t, _qconj(qc)))
             if ang < 0.05:
@@ -200,34 +198,13 @@ class Harness:
         g = np.array([plan['graspX'], plan['graspY'], plan['graspZ']]) / 1000.0
         lift = plan['liftZ'] / 1000.0
         p = np.array([plan['placeX'], plan['placeY'], plan['placeZ']]) / 1000.0
-        mode = int(plan.get('graspMode', 0))
         yaw = int(plan.get('graspYaw', 0))
-        self._orient(yaw, mode)
+        pitch = int(plan.get('graspPitch', 0))
+        az = int(plan.get('approachAz', 0))
+        self._orient(yaw, pitch, az)
+        d = np.array([np.cos(np.radians(az)), np.sin(np.radians(az)), 0.0])
         top_hi = self.beliefs.bowl_z[1] if self.beliefs else 0.0
-        if mode == 1:
-            a = self._approach_dir(p)
-            ok_side, obj_axis = self._side_grasp(g, a)
-            if not ok_side:
-                self.grasped = False
-                return
-            if obj_axis is not None:
-                q = np.asarray(self.obs['robot0_eef_quat'], dtype=float)
-                R = _quat_matrix(q)
-                close_axis = R @ np.array([0.0, 1.0, 0.0])
-                align = abs(float(close_axis[:2] @ obj_axis[:2]))
-                self.hold('EXECUTE', f'side check: finger/long-axis overlap {align:.2f}', n=12)
-                if align > 0.6:
-                    self._orient(int(plan.get('graspYaw', 0)) + 90, 1)
-                    self._move(g[0], g[1], g[2], -1.0, 'side re-align')
-            self._move(g[0], g[1], g[2], -1.0, 'side approach')
-            self._grip(1.0, 20, 'close gripper')
-            self.grasped = float(np.min(np.abs(np.asarray(self.obs['robot0_gripper_qpos'])))) > 0.004
-            if not self.grasped:
-                self.hold('EXECUTE', 'grasp failed: abort transport', n=14)
-                return
-            self._move(g[0] - a[0]*0.08, g[1] - a[1]*0.08, g[2], 1.0, 'side retreat')
-            self._move(g[0], g[1], lift, 1.0, 'lift')
-        else:
+        if pitch < 30:
             hover = max(g[2] + 0.04, top_hi + 0.03, self.table + 0.03)
             self._move(g[0], g[1], hover, -1.0, 'hover for pre-grasp check')
             aligned = False
@@ -251,6 +228,19 @@ class Harness:
                 self.hold('EXECUTE', 'grasp failed: abort transport', n=14)
                 return
             self._move(g[0], g[1], lift, 1.0, 'lift')
+        else:
+            ok_side, _ = self._side_grasp(g, d)
+            if not ok_side:
+                self.grasped = False
+                return
+            self._move(g[0], g[1], g[2], -1.0, 'side approach')
+            self._grip(1.0, 20, 'close gripper')
+            self.grasped = float(np.min(np.abs(np.asarray(self.obs['robot0_gripper_qpos'])))) > 0.004
+            if not self.grasped:
+                self.hold('EXECUTE', 'grasp failed: abort transport', n=14)
+                return
+            self._move(g[0] - d[0] * 0.08, g[1] - d[1] * 0.08, g[2], 1.0, 'side retreat')
+            self._move(g[0], g[1], lift, 1.0, 'lift')
         self._move(p[0], p[1], lift, 1.0, 'transport over target')
         self._move(p[0], p[1], p[2], 1.0, 'lower into target')
         self._grip(-1.0, 20, 'release')
@@ -263,6 +253,20 @@ class Harness:
             self.calib = calib.update(self.calib, final[0] - p[0], final[1] - p[1])
             self.hold('EXECUTE', f"landing bias ({final[0]-p[0]:+.3f},{final[1]-p[1]:+.3f}) m recorded", n=10)
 
+
+
+    def _reachable(self, plan):
+        home = getattr(self, 'eef_home', None)
+        if home is None:
+            return True
+        pts = [(plan['graspX'], plan['graspY'], plan['graspZ']),
+               (plan['graspX'], plan['graspY'], plan['liftZ']),
+               (plan['placeX'], plan['placeY'], plan['placeZ'])]
+        for x, y, z in pts:
+            dist = float(np.linalg.norm(np.array([x, y, z]) / 1000.0 - home))
+            if dist < 0.05 or dist > 0.92:
+                return False
+        return True
 
     def _measure_object(self):
         from perception.mock import unproject
@@ -366,6 +370,7 @@ class Harness:
         for _ in range(5):
             self.obs, _, _, _ = self.env.step(np.array([0, 0, 0, 0, 0, 0, -1.0]))
         self.obj_before = self._obj_pos()
+        self.eef_home = np.asarray(self.obs['robot0_eef_pos']).copy()
         self.hold('OBSERVE', 'reset scene, settle 5 steps', n=8)
         history = []
         hint = ''

@@ -28,6 +28,12 @@ structure Scene where
   rimD : Iv
   /-- Height of the container floor (mm). -/
   floorZ : Iv
+  /-- Object extent along its own x axis (mm). -/
+  objWx : Iv
+  /-- Object extent along its own y axis (mm). -/
+  objWy : Iv
+  /-- Object yaw in the world (degrees). -/
+  objYaw : Iv
 deriving Repr, Inhabited
 
 structure Plan where
@@ -43,8 +49,10 @@ structure Plan where
   offZ : Int
   /-- Grasp yaw about the vertical axis (degrees). -/
   graspYaw : Int
-  /-- 0 = top grasp, 1 = side grasp. -/
-  graspMode : Int
+  /-- Grasp pitch: 0 = top-down, 90 = horizontal (degrees). -/
+  graspPitch : Int
+  /-- Azimuth of the approach direction (degrees). -/
+  approachAz : Int
 deriving Repr, Inhabited
 
 structure Params where
@@ -67,6 +75,21 @@ structure Params where
   wsZmin : Int
   wsZmax : Int
 deriving Repr, Inhabited
+
+
+/-- Cosines in thousandths for angles 0..345 step 15. -/
+def cosTab : Array Int := #[1000, 966, 866, 707, 500, 259, 0, -259, -500, -707, -866, -966,
+  -1000, -966, -866, -707, -500, -259, 0, 259, 500, 707, 866, 966]
+
+def sinTab : Array Int := #[0, 259, 500, 707, 866, 966, 1000, 966, 866, 707, 500, 259,
+  0, -259, -500, -707, -866, -966, -1000, -966, -866, -707, -500, -259]
+
+def angIdx (deg : Int) : Nat := Int.toNat (((deg % 360) + 360) % 360 / 15)
+
+def cosDeg (deg : Int) : Int := cosTab.getD (angIdx deg) 1000
+def sinDeg (deg : Int) : Int := sinTab.getD (angIdx deg) 0
+def cosAbs (deg : Int) : Int := ((cosDeg deg).natAbs : Int)
+def sinAbs (deg : Int) : Int := ((sinDeg deg).natAbs : Int)
 
 /-- Chebyshev distance between two planar intervals, as a lower bound. -/
 def chebLo (p q : Iv) : Int :=
@@ -100,7 +123,17 @@ def bowlOnPlate (s : Scene) (p : Plan) (k : Params) : List Row :=
   let midX : Int := (s.bowlX.lo + s.bowlX.hi) / 2
   let midY : Int := (s.bowlY.lo + s.bowlY.hi) / 2
   let graspOff : Int := max (p.graspX - midX).natAbs (p.graspY - midY).natAbs
-  [ ⟨"finger_clearance", p.graspZ - s.tableZ.hi - k.fingerDrop⟩
+  let relYaw : Int := p.graspYaw + 90 - (s.objYaw.lo + s.objYaw.hi) / 2
+  let closeW : Int := (cosAbs relYaw * s.objWx.hi + sinAbs relYaw * s.objWy.hi) / 1000
+  let preX : Int := p.graspX - (80 * cosDeg p.approachAz) / 1000
+  let preY : Int := p.graspY - (80 * sinDeg p.approachAz) / 1000
+  let pcx : Int := (s.plateX.lo + s.plateX.hi) / 2
+  let pcy : Int := (s.plateY.lo + s.plateY.hi) / 2
+  let ddx : Int := preX - pcx
+  let ddy : Int := preY - pcy
+  [ ⟨"closing_width", k.wOpen - closeW⟩
+  , ⟨"approach_clearance", ddx * ddx + ddy * ddy - (s.rimR.hi + 10) * (s.rimR.hi + 10)⟩
+  , ⟨"finger_clearance", p.graspZ - s.tableZ.hi - k.fingerDrop⟩
   , ⟨"grasp_centred", 20 - graspOff⟩
   , ⟨"grasp_width_open", k.wOpen - s.bowlW.hi⟩
   , ⟨"grasp_width_closed", s.bowlW.lo - k.wClosed⟩

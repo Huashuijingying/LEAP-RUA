@@ -26,7 +26,8 @@ def parseScene (j : Lean.Json) : Except String Scene := do
     bowlW := ← getIv s "bowlW", bowlM := ← getIv s "bowlM", mu := ← getIv s "mu",
     plateX := ← getIv s "plateX", plateY := ← getIv s "plateY",
     plateZ := ← getIv s "plateZ", tableZ := ← getIv s "tableZ",
-    rimR := ← getIv s "rimR", rimD := ← getIv s "rimD", floorZ := ← getIv s "floorZ" }
+    rimR := ← getIv s "rimR", rimD := ← getIv s "rimD", floorZ := ← getIv s "floorZ",
+    objWx := ← getIv s "objWx", objWy := ← getIv s "objWy", objYaw := ← getIv s "objYaw" }
 
 def parsePlan (j : Lean.Json) : Except String Plan := do
   let p ← j.getObjVal? "plan"
@@ -35,7 +36,8 @@ def parsePlan (j : Lean.Json) : Except String Plan := do
     liftZ := ← jint p "liftZ",
     placeX := ← jint p "placeX", placeY := ← jint p "placeY", placeZ := ← jint p "placeZ",
     offX := ← jint p "offX", offY := ← jint p "offY", offZ := ← jint p "offZ",
-    graspYaw := ← jint p "graspYaw", graspMode := ← jint p "graspMode" }
+    graspYaw := ← jint p "graspYaw", graspPitch := ← jint p "graspPitch",
+    approachAz := ← jint p "approachAz" }
 
 def parseParams (j : Lean.Json) : Except String Params := do
   let p ← j.getObjVal? "params"

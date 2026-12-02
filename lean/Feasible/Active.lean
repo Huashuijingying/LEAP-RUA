@@ -3,26 +3,17 @@ import Feasible.BowlOnPlate
 namespace Feasible
 
 def activeFamily (s : Scene) (p : Plan) (k : Params) : List Row :=
-  let base := bowlOnPlate s p k
-  let R := k.rPlace - s.bowlW.hi / 2
-  let midX := s.bowlX.lo + s.bowlX.hi
-  let midY := s.bowlY.lo + s.bowlY.hi
-  let minC := s.bowlZ.lo - s.bowlW.hi / 2
-  let maxC := s.bowlZ.hi - s.bowlW.lo / 2
-  base ++ [
-    { name := "grasp_x_mid_lo", lower := 2 * p.graspX - midX + 1 },
-    { name := "grasp_x_mid_hi", lower := midX + 1 - 2 * p.graspX },
-    { name := "grasp_y_mid_lo", lower := 2 * p.graspY - midY + 1 },
-    { name := "grasp_y_mid_hi", lower := midY + 1 - 2 * p.graspY },
-    { name := "grasp_z_mid_lo", lower := 2 * p.graspZ - (minC + maxC) + 1 },
-    { name := "grasp_z_mid_hi", lower := (minC + maxC) + 1 - 2 * p.graspZ },
-    { name := "approach_clearance", lower := p.liftZ - s.bowlZ.hi - k.clearance },
-    { name := "fit_radius", lower := k.rPlace - s.bowlW.hi / 2 },
-    { name := "place_x_lo", lower := R - (p.placeX - s.plateX.lo) },
-    { name := "place_x_hi", lower := R - (s.plateX.hi - p.placeX) },
-    { name := "place_y_lo", lower := R - (p.placeY - s.plateY.lo) },
-    { name := "place_y_hi", lower := R - (s.plateY.hi - p.placeY) },
-    { name := "place_above_rim", lower := p.placeZ - s.plateZ.hi }
+  let dx := Iv.absHi (Iv.sub (Iv.mk p.graspX p.graspX) s.bowlX)
+  let dy := Iv.absHi (Iv.sub (Iv.mk p.graspY p.graspY) s.bowlY)
+  let dpx := Iv.absHi (Iv.sub (Iv.mk p.placeX p.placeX) s.plateX)
+  let dpy := Iv.absHi (Iv.sub (Iv.mk p.placeY p.placeY) s.plateY)
+  bowlOnPlate s p k ++ [
+    { name := "grasp_centred", lower := s.bowlW.lo - k.wClosed - 2 * dx },
+    { name := "grasp_centred_y", lower := s.bowlW.lo - k.wClosed - 2 * dy },
+    { name := "grasp_above_support", lower := p.graspZ - s.tableZ.hi - k.fingerDrop },
+    { name := "grasp_below_top", lower := s.bowlZ.lo - 10 - p.graspZ },
+    { name := "place_above_rim", lower := p.placeZ - s.plateZ.hi },
+    { name := "goal_in_basket", lower := 2 * k.rPlace - s.bowlW.hi - 2 * (dpx + dpy) }
   ]
 
 end Feasible

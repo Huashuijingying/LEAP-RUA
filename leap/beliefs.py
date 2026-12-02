@@ -20,6 +20,9 @@ class Beliefs:
     rim_r: tuple = (0.0, 0.0)
     rim_d: tuple = (0.0, 0.0)
     floor_z: tuple = (0.0, 0.0)
+    obj_wx: tuple = (0.0, 0.0)
+    obj_wy: tuple = (0.0, 0.0)
+    obj_yaw: tuple = (0.0, 0.0)
 
     def as_mm(self):
         """Checker units: lengths mm, mass g, friction milli."""
@@ -32,6 +35,7 @@ class Beliefs:
             'plateX': f(self.plate_x), 'plateY': f(self.plate_y),
             'plateZ': f(self.plate_z), 'tableZ': f(self.table_z),
             'rimR': f(self.rim_r), 'rimD': f(self.rim_d), 'floorZ': f(self.floor_z),
+            'objWx': f(self.obj_wx), 'objWy': f(self.obj_wy), 'objYaw': [int(round(self.obj_yaw[0])), int(round(self.obj_yaw[1]))],
         }
 
     def collapse(self):
@@ -39,7 +43,7 @@ class Beliefs:
         mid = lambda t: ((t[0] + t[1]) / 2.0, (t[0] + t[1]) / 2.0)
         return Beliefs(*[mid(getattr(self, f)) for f in (
             'bowl_x', 'bowl_y', 'bowl_z', 'bowl_w', 'bowl_m', 'mu',
-            'plate_x', 'plate_y', 'plate_z', 'table_z', 'rim_r', 'rim_d', 'floor_z')])
+            'plate_x', 'plate_y', 'plate_z', 'table_z', 'rim_r', 'rim_d', 'floor_z', 'obj_wx', 'obj_wy', 'obj_yaw')])
 
 
 def _mask_points(packet, pid, zmin=0.85, zmax=1.35, pct=(5, 95)):
@@ -70,6 +74,15 @@ def estimate(packet, bowl_id, plate_id, table_z=0.9, width_slack=0.006,
     cx, cy = float(top_pts[:, 0].mean()), float(top_pts[:, 1].mean())
     width = float(bhi[1] - blo[1])   # closing axis of a top-down grasp
     top = float(np.percentile(pts[:, 2], 90))
+    xy = pts[:, :2] - pts[:, :2].mean(axis=0)
+    cov = xy.T @ xy
+    w, v = np.linalg.eigh(cov)
+    major = v[:, int(np.argmax(w))]
+    proj = xy @ major
+    perp = xy @ np.array([-major[1], major[0]])
+    obj_wx = float(proj.max() - proj.min())
+    obj_wy = float(perp.max() - perp.min())
+    obj_yaw = float(np.degrees(np.arctan2(major[1], major[0])) % 180.0)
     zmax_t = float(pp[0][:, 2].max())
     rim = pp[0][pp[0][:, 2] > zmax_t - 0.01]
     tcx, tcy = float(rim[:, 0].mean()), float(rim[:, 1].mean())
@@ -89,6 +102,9 @@ def estimate(packet, bowl_id, plate_id, table_z=0.9, width_slack=0.006,
         rim_r=(radius - 0.008, radius + 0.008),
         rim_d=(rim_z - table_z - 0.01, rim_z - table_z + 0.01),
         floor_z=(table_z - 0.004, table_z + 0.004),
+        obj_wx=(obj_wx - 0.006, obj_wx + 0.006),
+        obj_wy=(obj_wy - 0.006, obj_wy + 0.006),
+        obj_yaw=(obj_yaw - 6.0, obj_yaw + 6.0),
     )
 
 
@@ -100,7 +116,7 @@ def combine_beliefs(bs, pos_margin=0.004, size_margin=0.002):
         half = max(2.5 * mad, margin)
         return (c - half, c + half)
     fields = ['bowl_x', 'bowl_y', 'bowl_z', 'bowl_w', 'plate_x', 'plate_y', 'plate_z',
-              'rim_r', 'rim_d', 'floor_z', 'table_z']
+              'rim_r', 'rim_d', 'floor_z', 'table_z', 'obj_wx', 'obj_wy', 'obj_yaw']
     out = {}
     for f in fields:
         mids = [0.5 * (getattr(b, f)[0] + getattr(b, f)[1]) for b in bs]
