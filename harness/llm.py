@@ -10,6 +10,8 @@ KEY = os.environ.get('LEAP_LLM_KEY', '')
 
 
 def chat(messages, max_tokens=32000, temperature=0.2, timeout=420):
+    if not BASE or not KEY:
+        raise RuntimeError('set LEAP_LLM_BASE and LEAP_LLM_KEY first')
     body = {'model': MODEL, 'messages': messages, 'max_tokens': max_tokens,
             'temperature': temperature}
     req = urllib.request.Request(
