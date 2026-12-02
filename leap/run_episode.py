@@ -22,6 +22,21 @@ def mask_of_body(env, packet, name, max_px=None):
     ui, yi = int(round(u)), int(round(y))
     if not (0 <= ui < packet.masks.shape[1] and 0 <= yi < packet.masks.shape[0]):
         return 0
+    if max_px is not None:
+        # a hollow container: its centre pixel is the floor inside the opening,
+        # so pick the mask whose bounding box encloses the projected centre
+        import numpy as _np
+        from perception.mock import unproject as _unproject
+        cands = []
+        for pid in [i for i in _np.unique(packet.masks) if i != 0]:
+            vv, uu = _np.where(packet.masks == pid)
+            if len(uu) < 30 or len(uu) > max_px:
+                continue
+            if uu.min() <= ui <= uu.max() and vv.min() <= yi <= vv.max():
+                c = _unproject(packet, _np.stack([uu, vv], axis=1)).mean(axis=0)
+                cands.append((float(_np.linalg.norm(c - P)), int(pid)))
+        if cands:
+            return min(cands)[1]
     fallback = int(packet.masks[yi, ui])
     if fallback != 0 and (max_px is None or int((packet.masks == fallback).sum()) <= max_px):
         return fallback
