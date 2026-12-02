@@ -312,8 +312,8 @@ class Harness:
         if len(near) < 20:
             return False, {'reason': 'target not under gripper'}
         zmax = float(near[:, 2].max())
-        rim = near[near[:, 2] > zmax - 0.01]
-        if len(rim) < 20:
+        rim = near[near[:, 2] > zmax - 0.03]
+        if len(rim) < 10:
             return False, {'reason': 'no rim'}
         x, y = rim[:, 0], rim[:, 1]
         A = np.stack([2 * x, 2 * y, np.ones_like(x)], axis=1)
