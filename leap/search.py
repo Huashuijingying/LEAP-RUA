@@ -11,7 +11,7 @@ def _score(scene, plan, params):
     return margin, rows, ok
 
 
-def search(beliefs, params=None, budget=1000, coarse_only=False):
+def search(beliefs, params=None, budget=1000, coarse_only=False, poses=None):
     """Grid over grasp offset / drop / lift / place offset, then refine."""
     scene = beliefs.as_mm()
     t0 = time.time()
@@ -29,7 +29,8 @@ def search(beliefs, params=None, budget=1000, coarse_only=False):
                     'params': (gx, gy, gz, drop, lift_extra, px, py, yaw, mode)}
         return best
 
-    for yaw, mode in ((0, 0), (90, 0), (0, 1)):
+    poses = poses or ((0, 0), (90, 0), (0, 1))
+    for yaw, mode in poses:
       for lift_extra in (0.0, 0.04, 0.08):
         for gz in (-0.02, -0.05, -0.08):
             for drop in (0.015, 0.04, 0.07, 0.10):

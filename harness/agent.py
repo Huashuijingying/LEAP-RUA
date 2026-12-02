@@ -49,7 +49,7 @@ def _qrot(axis, ang):
 class Harness:
     def __init__(self, env, video, task=None, perception='noisy', seed=0,
                  cameras=('agentview', 'robot0_eye_in_hand'), n_obs=5, max_attempts=10,
-                 time_budget=0, out_dir='harness/out/llm_run'):
+                 time_budget=0, out_dir='harness/out/llm_run', force_mode=None):
         self.env, self.video, self.cfg = env, video, task
         self.task = task['name']
         self.perception, self.seed = perception, seed
@@ -57,6 +57,7 @@ class Harness:
         self.n_obs = n_obs
         self.max_attempts = max_attempts
         self.attempt = 0
+        self.force_mode = force_mode
         self.time_budget = time_budget
         self.deadline = time.time() + time_budget if time_budget else 1e18
         self.out_dir = out_dir
@@ -160,7 +161,8 @@ class Harness:
         params['wsZmin'] = int(1000 * self.table) - 50
         params['wsZmax'] = int(1000 * self.table) + 800
         self.hold('SOLVE', 'search grasp offset / drop / place offset against the family')
-        res = solve_search(self.beliefs, params, budget=1000)
+        poses = [(0, self.force_mode)] if self.force_mode is not None else None
+        res = solve_search(self.beliefs, params, budget=1000, poses=poses)
         self.plan, self.rows = res['plan'], res['rows']
         self.hold('SOLVE', f"{res['evals']} candidates, best margin {res['margin']} ({res['seconds']}s)", n=16)
         worst = min(self.rows.items(), key=lambda kv: kv[1])

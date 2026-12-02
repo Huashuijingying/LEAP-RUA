@@ -15,6 +15,7 @@ def main():
     ap.add_argument('--attempts', type=int, default=10)
     ap.add_argument('--budget', type=float, default=0)
     ap.add_argument('--out-dir', default='harness/out/llm_run')
+    ap.add_argument('--force-mode', type=int, default=None)
     args = ap.parse_args()
     cfg = dict(TASKS[args.task]); cfg['name'] = args.task
     bddl = path(args.task)
@@ -24,7 +25,8 @@ def main():
     out = args.out or f'{args.out_dir}/{args.task}.mp4'
     video = Video(out, fps=20)
     h = Harness(env, video, task=cfg, perception=args.perception, seed=args.seed,
-                max_attempts=args.attempts, time_budget=args.budget, out_dir=args.out_dir)
+                max_attempts=args.attempts, time_budget=args.budget, out_dir=args.out_dir,
+                force_mode=args.force_mode)
     res = h.run()
     video.close()
     env.close()
