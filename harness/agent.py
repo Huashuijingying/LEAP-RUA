@@ -122,6 +122,7 @@ class Harness:
 
     def think(self):
         self.hold('THINK', 'estimate beliefs: object, container rim, opening radius')
+        self.mask_debug = None
         bs = []
         for pkt in self.packets:
             oid = mask_of_body(self.env, pkt, self.cfg['obj'])
@@ -130,6 +131,9 @@ class Harness:
                           pos_slack=0.0, z_slack=0.0, width_slack=0.0)
             if b0 is not None:
                 bs.append(b0)
+                if self.mask_debug is None:
+                    self.mask_debug = {'tgt_id': int(tid), 'tgt_px': int((pkt.masks == tid).sum()),
+                                      'obj_id': int(oid), 'obj_px': int((pkt.masks == oid).sum())}
         if not bs:
             return False
         b = bs[0] if len(bs) == 1 else combine_beliefs(bs)
