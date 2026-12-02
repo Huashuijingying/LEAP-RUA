@@ -34,7 +34,8 @@ def parsePlan (j : Lean.Json) : Except String Plan := do
     graspX := ← jint p "graspX", graspY := ← jint p "graspY", graspZ := ← jint p "graspZ",
     liftZ := ← jint p "liftZ",
     placeX := ← jint p "placeX", placeY := ← jint p "placeY", placeZ := ← jint p "placeZ",
-    offX := ← jint p "offX", offY := ← jint p "offY", offZ := ← jint p "offZ" }
+    offX := ← jint p "offX", offY := ← jint p "offY", offZ := ← jint p "offZ",
+    graspYaw := ← jint p "graspYaw", graspMode := ← jint p "graspMode" }
 
 def parseParams (j : Lean.Json) : Except String Params := do
   let p ← j.getObjVal? "params"

@@ -41,6 +41,10 @@ structure Plan where
   offX : Int
   offY : Int
   offZ : Int
+  /-- Grasp yaw about the vertical axis (degrees). -/
+  graspYaw : Int
+  /-- 0 = top grasp, 1 = side grasp. -/
+  graspMode : Int
 deriving Repr, Inhabited
 
 structure Params where

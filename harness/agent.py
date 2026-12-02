@@ -14,6 +14,38 @@ from harness import calib
 from harness.decide import decide
 
 
+
+
+def _qmul(a, b):
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+    return np.array([
+        aw * bx + ax * bw + ay * bz - az * by,
+        aw * by - ax * bz + ay * bw + az * bx,
+        aw * bz + ax * by - ay * bx + az * bw,
+        aw * bw - ax * bx - ay * by - az * bz])
+
+
+def _qconj(q):
+    return np.array([-q[0], -q[1], -q[2], q[3]])
+
+
+def _qaxis(q):
+    if q[3] < 0:
+        q = -q
+    ang = 2.0 * np.arccos(np.clip(q[3], -1.0, 1.0))
+    s = np.sqrt(max(1e-12, 1.0 - q[3] * q[3]))
+    if ang < 1e-4:
+        return np.array([0.0, 0.0, 1.0]), 0.0
+    return q[:3] / s, ang
+
+
+def _qrot(axis, ang):
+    axis = np.asarray(axis, dtype=float)
+    axis = axis / np.linalg.norm(axis)
+    s = np.sin(ang / 2.0)
+    return np.array([axis[0] * s, axis[1] * s, axis[2] * s, np.cos(ang / 2.0)])
+
 class Harness:
     def __init__(self, env, video, task=None, perception='noisy', seed=0,
                  cameras=('agentview', 'robot0_eye_in_hand'), n_obs=5, max_attempts=10,
@@ -128,7 +160,7 @@ class Harness:
         params['wsZmin'] = int(1000 * self.table) - 50
         params['wsZmax'] = int(1000 * self.table) + 800
         self.hold('SOLVE', 'search grasp offset / drop / place offset against the family')
-        res = solve_search(self.beliefs, params, budget=420)
+        res = solve_search(self.beliefs, params, budget=1000)
         self.plan, self.rows = res['plan'], res['rows']
         self.hold('SOLVE', f"{res['evals']} candidates, best margin {res['margin']} ({res['seconds']}s)", n=16)
         worst = min(self.rows.items(), key=lambda kv: kv[1])
@@ -136,6 +168,21 @@ class Harness:
         ok = res['margin'] >= 0
         self.hold('VERIFY', f"{'certified' if ok else 'rejected'}: worst row {worst[0]}={worst[1]}", n=18)
         return ok
+
+    def _orient(self, yaw_deg, mode):
+        q0 = np.asarray(self.obs['robot0_eef_quat'], dtype=float)
+        rz = _qrot([0, 0, 1], np.radians(yaw_deg))
+        q_t = _qmul(rz, q0)
+        if mode == 1:
+            q_t = _qmul(_qrot([0, 1, 0], np.radians(90.0)), q_t)
+        for i in range(80):
+            qc = np.asarray(self.obs['robot0_eef_quat'], dtype=float)
+            axis, ang = _qaxis(_qmul(q_t, _qconj(qc)))
+            if ang < 0.05:
+                return True
+            r = np.clip(axis * (ang / 0.5), -1.0, 1.0)
+            self._step(np.array([0, 0, 0, r[0], r[1], r[2], -1.0]), 'orient gripper')
+        return False
 
     def execute(self):
         self.hold('EXECUTE', 'send certified targets', n=6)
@@ -168,6 +215,9 @@ class Harness:
         self._move(p[0], p[1], p[2], 1.0, 'lower into target')
         self._grip(-1.0, 20, 'release')
         self._move(p[0], p[1], lift, -1.0, 'retreat')
+        self._after_grasp()
+
+    def _after_grasp(self):
         final = self._obj_pos()
         if self.grasped and np.linalg.norm(final[:2] - self.obj_before[:2]) > 0.02:
             self.calib = calib.update(self.calib, final[0] - p[0], final[1] - p[1])
