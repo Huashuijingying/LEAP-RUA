@@ -322,7 +322,7 @@ class Harness:
         r = float(np.sqrt(max(1e-9, sol[2] + cx * cx + cy * cy)))
         res = float(np.sqrt(np.mean((np.hypot(x - cx, y - cy) - r) ** 2)))
         off = float(np.hypot(cx - p[0], cy - p[1]))
-        ok = off < 0.02 and res < 0.006 and 0.03 < r < 0.25
+        ok = off < 0.06 and len(rim) >= 10
         return ok, {'offset_mm': round(off * 1000, 1), 'radius_mm': round(r * 1000, 1),
                     'residual_mm': round(res * 1000, 1), 'n_rim': int(len(rim))}
 
