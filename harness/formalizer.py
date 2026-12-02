@@ -48,6 +48,22 @@ Rules:
 '''
 
 PLANNER_DOC = '''
+Field semantics (exact):
+  objWx / objWy are FULL extents in mm along the object's own x and y axes,
+  not half-widths. objYaw is the object yaw in degrees in [0,180), measured
+  counter-clockwise from the world +x axis to the object's own x axis.
+  graspYaw is the gripper yaw in degrees about the vertical; the fingers close
+  along the axis at graspYaw + 90. graspPitch is 0 for a top-down grasp and 90
+  for a horizontal one. approachAz is the azimuth (degrees from world +x) of the
+  direction in which the gripper moves toward the object; the pre-grasp point is
+  grasp - 80 mm * (cos approachAz, sin approachAz).
+  The base rows closing_width and approach_clearance already use these:
+    closing_width = wOpen - (|cos a|*objWx + |sin a|*objWy), a = graspYaw+90-objYaw
+    approach_clearance = |pre - container_centre|^2 - (rimR+10)^2
+  Use the same conventions in any row you add. A row near -70 mm on a 40 mm
+  object almost always means a half-width/full-width mix-up: check the sign and
+  the magnitude before writing it.
+
 Parameter meanings (important):
   k.rPlace is the container opening radius in mm (e.g. 50) -- use it for
   'the object fits inside the opening'.
