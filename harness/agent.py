@@ -486,11 +486,10 @@ class Harness:
                             'grasped': outcome['grasped'], 'rows': self.rows, 'calib': self.calib}
             if err:
                 outcome['error'] = err
-            print(json.dumps({'attempt': attempt,
-                              'beliefs': self.beliefs.as_mm() if self.beliefs else None,
-                              'plan': self.plan,
-                              'margin': min(self.rows.values()) if self.rows else None}), flush=True)
-            print(json.dumps({k: outcome[k] for k in outcome if k != 'rows'}), flush=True)
+            print(json.dumps({**{k: outcome[k] for k in outcome if k != 'rows'},
+                              'moves': getattr(self, 'move_log', None),
+                              'mask': getattr(self, 'mask_debug', None),
+                              'preplace': getattr(self, 'preplace', None)}), flush=True)
             history.append(outcome)
             remaining = self.max_attempts - attempt
             if remaining <= 0:
