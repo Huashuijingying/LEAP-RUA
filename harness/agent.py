@@ -250,6 +250,12 @@ class Harness:
             self._move(g[0] - d[0] * 0.08, g[1] - d[1] * 0.08, g[2], 1.0, 'side retreat')
             self._move(g[0], g[1], lift, 1.0, 'lift')
         self._move(p[0], p[1], lift, 1.0, 'transport over target')
+        ok_pre, info = self._preplace_check(p)
+        self.preplace = {'ok': bool(ok_pre), **info}
+        self.hold('EXECUTE', f"pre-place: {info.get('reason', 'offset ' + str(info.get('offset_mm')) + ' mm')}", n=14)
+        if not ok_pre:
+            self._move(p[0], p[1], lift, 1.0, 'retreat (pre-place failed)')
+            return
         self._move(p[0], p[1], p[2], 1.0, 'lower into target')
         self._grip(-1.0, 20, 'release')
         self._move(p[0], p[1], lift, -1.0, 'retreat')
@@ -262,6 +268,49 @@ class Harness:
             self.hold('EXECUTE', f"landing bias ({final[0]-p[0]:+.3f},{final[1]-p[1]:+.3f}) m recorded", n=10)
 
 
+
+
+    def _preplace_check(self, p):
+        from perception.mock import unproject
+        perc = MockPerception(self.env, cameras=['robot0_eye_in_hand'], mode=self.perception,
+                              seed=self.seed)
+        pkt = None
+        for _ in range(3):
+            pkt = perc.capture(self.obs).get('robot0_eye_in_hand')
+            if pkt is not None:
+                break
+        if pkt is None:
+            return False, {'reason': 'no view'}
+        labels = getattr(pkt, 'labels', {}) or {}
+        ids = [i for i, n in labels.items() if n == self.cfg['tgt']]
+        if not ids:
+            return False, {'reason': 'target mask missing'}
+        vs, us = [], []
+        for i in ids:
+            v, u = np.where(pkt.masks == i)
+            vs.append(v)
+            us.append(u)
+        uv = np.stack([np.concatenate(us), np.concatenate(vs)], axis=1)
+        if len(uv) < 30:
+            return False, {'reason': 'mask too small'}
+        pts = unproject(pkt, uv)
+        near = pts[(np.abs(pts[:, 0] - p[0]) < 0.15) & (np.abs(pts[:, 1] - p[1]) < 0.15)]
+        if len(near) < 20:
+            return False, {'reason': 'target not under gripper'}
+        zmax = float(near[:, 2].max())
+        rim = near[near[:, 2] > zmax - 0.01]
+        if len(rim) < 20:
+            return False, {'reason': 'no rim'}
+        x, y = rim[:, 0], rim[:, 1]
+        A = np.stack([2 * x, 2 * y, np.ones_like(x)], axis=1)
+        sol, *_ = np.linalg.lstsq(A, x * x + y * y, rcond=None)
+        cx, cy = float(sol[0]), float(sol[1])
+        r = float(np.sqrt(max(1e-9, sol[2] + cx * cx + cy * cy)))
+        res = float(np.sqrt(np.mean((np.hypot(x - cx, y - cy) - r) ** 2)))
+        off = float(np.hypot(cx - p[0], cy - p[1]))
+        ok = off < 0.02 and res < 0.006 and 0.03 < r < 0.25
+        return ok, {'offset_mm': round(off * 1000, 1), 'radius_mm': round(r * 1000, 1),
+                    'residual_mm': round(res * 1000, 1), 'n_rim': int(len(rim))}
 
     def _reachable(self, plan):
         home = getattr(self, 'eef_home', None)
@@ -429,7 +478,8 @@ class Harness:
                                       'margin': min(self.rows.values()) if self.rows else None}), flush=True)
                     print(json.dumps({**{k: outcome[k] for k in outcome if k != 'rows'},
                               'moves': getattr(self, 'move_log', None),
-                              'mask': getattr(self, 'mask_debug', None)}), flush=True)
+                              'mask': getattr(self, 'mask_debug', None),
+                              'preplace': getattr(self, 'preplace', None)}), flush=True)
                     self.hold('DONE', f'attempt {attempt}/{self.max_attempts}: task success', n=30)
                     return {'success': True, 'steps': self.step, 'attempts': attempt,
                             'grasped': outcome['grasped'], 'rows': self.rows, 'calib': self.calib}
