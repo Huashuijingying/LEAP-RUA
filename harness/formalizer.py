@@ -47,9 +47,9 @@ PLANNER_DOC = '''
 Parameter meanings (important):
   k.rPlace is the container opening radius in mm (e.g. 50) -- use it for
   'the object fits inside the opening'.
-  k.fingerDrop is the fingertip extent below the end-effector (22 mm): a
-  grasp at height z puts fingertips at z - fingerDrop, so the EEF must stay
-  above tableZ + fingerDrop.
+  k.fingerDrop is the clearance of the grasp point above the support (5 mm): a
+  grasp at height z must stay above tableZ + fingerDrop; it must also stay
+  below the object top (around 10-15 mm under it) to close on the body.
   k.placeSlack is only 8 mm of bookkeeping slack for jitter; it is NOT a task
   tolerance. Do not require alignment tighter than k.rPlace, and never tighter
   than the belief interval itself.

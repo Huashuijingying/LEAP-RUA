@@ -9,7 +9,7 @@ BIN = os.path.join(ROOT, 'lean', '.lake', 'build', 'bin', 'check')
 
 PARAMS = {
     'wOpen': 85, 'wClosed': 0, 'gripN': 15000, 'rPlace': 60,
-    'liftMin': 10, 'clearance': 50, 'placeSlack': 8, 'fingerDrop': 22,
+    'liftMin': 10, 'clearance': 50, 'placeSlack': 8, 'fingerDrop': 5,
     'wsXmin': -600, 'wsXmax': 600, 'wsYmin': -500, 'wsYmax': 500,
     'wsZmin': 850, 'wsZmax': 1600,
 }
