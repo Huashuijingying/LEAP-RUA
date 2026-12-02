@@ -222,6 +222,9 @@ class Harness:
             self._move(g[0], g[1], g[2], -1.0, 'side approach')
             self._grip(1.0, 20, 'close gripper')
             self.grasped = float(np.min(np.abs(np.asarray(self.obs['robot0_gripper_qpos'])))) > 0.004
+            if not self.grasped:
+                self.hold('EXECUTE', 'grasp failed: abort transport', n=14)
+                return
             self._move(g[0] - a[0]*0.08, g[1] - a[1]*0.08, g[2], 1.0, 'side retreat')
             self._move(g[0], g[1], lift, 1.0, 'lift')
         else:
@@ -244,6 +247,9 @@ class Harness:
             self._move(g[0], g[1], g[2], -1.0, 'descend to grasp (servoed)')
             self._grip(1.0, 20, 'close gripper')
             self.grasped = float(np.min(np.abs(np.asarray(self.obs['robot0_gripper_qpos'])))) > 0.004
+            if not self.grasped:
+                self.hold('EXECUTE', 'grasp failed: abort transport', n=14)
+                return
             self._move(g[0], g[1], lift, 1.0, 'lift')
         self._move(p[0], p[1], lift, 1.0, 'transport over target')
         self._move(p[0], p[1], p[2], 1.0, 'lower into target')
