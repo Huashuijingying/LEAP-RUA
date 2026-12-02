@@ -142,11 +142,15 @@ class Harness:
         g = np.array([plan['graspX'], plan['graspY'], plan['graspZ']]) / 1000.0
         lift = plan['liftZ'] / 1000.0
         p = np.array([plan['placeX'], plan['placeY'], plan['placeZ']]) / 1000.0
-        if g[2] < self.table + 0.12:
-            self._move(g[0], g[1], g[2], -1.0, 'diagonal descend to grasp')
-        else:
-            self._move(g[0], g[1], lift, -1.0, 'approach above object')
-            self._move(g[0], g[1], g[2], -1.0, 'descend to grasp')
+        hover = max(g[2] + 0.04, self.table + 0.03)
+        self._move(g[0], g[1], hover, -1.0, 'hover for pre-grasp check')
+        ok, off = self._precheck_grasp()
+        self.hold('EXECUTE', f'pre-grasp check: object {off*1000:.0f} mm off the gripper axis', n=14)
+        if not ok:
+            self.grasped = False
+            self.hold('EXECUTE', 'pre-grasp check failed: do not close', n=14)
+            return
+        self._move(g[0], g[1], g[2], -1.0, 'descend to grasp')
         self._grip(1.0, 20, 'close gripper')
         self.grasped = float(np.min(np.abs(np.asarray(self.obs['robot0_gripper_qpos'])))) > 0.004
         self._move(g[0], g[1], lift, 1.0, 'lift')
@@ -158,6 +162,24 @@ class Harness:
         if self.grasped and np.linalg.norm(final[:2] - self.obj_before[:2]) > 0.02:
             self.calib = calib.update(self.calib, final[0] - p[0], final[1] - p[1])
             self.hold('EXECUTE', f"landing bias ({final[0]-p[0]:+.3f},{final[1]-p[1]:+.3f}) m recorded", n=10)
+
+    def _precheck_grasp(self):
+        from perception.mock import unproject
+        perc = MockPerception(self.env, cameras=['robot0_eye_in_hand'], mode=self.perception,
+                              seed=self.seed)
+        for _ in range(3):
+            pkt = perc.capture(self.obs).get('robot0_eye_in_hand')
+            if pkt is None:
+                continue
+            oid = mask_of_body(self.env, pkt, self.cfg['obj'])
+            vv, uu = np.where(pkt.masks == oid)
+            if len(uu) < 10:
+                continue
+            c = unproject(pkt, np.stack([uu, vv], axis=1)).mean(axis=0)
+            eef = np.asarray(self.obs['robot0_eef_pos'])
+            off = float(np.linalg.norm(c[:2] - eef[:2]))
+            return off < 0.02, off
+        return False, 9.99
 
     def _step(self, action, detail):
         self.obs, _, done, _ = self.env.step(action)
