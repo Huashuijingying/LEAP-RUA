@@ -19,6 +19,8 @@ class SensorPacket:
     K: np.ndarray            # (3, 3) intrinsics
     T_wc: np.ndarray         # (4, 4) camera-to-world
     depth_status: str = 'aligned'   # aligned | metric_model | relative
+    scale: float = 1.0               # depth-scale correction from plane calibration
+    scale_calibrated: bool = False
     frame: int = 0
     meta: dict = field(default_factory=dict)
 
@@ -155,4 +157,4 @@ def unproject(packet, pixels):
     # MuJoCo cameras look down -Z, so a point in front has z_cam = -depth
     pts_cam = np.stack([x, y, -z], axis=1)
     R, t = packet.T_wc[:3, :3], packet.T_wc[:3, 3]
-    return pts_cam @ R.T + t
+    return (pts_cam @ R.T) * float(getattr(packet, 'scale', 1.0)) + t

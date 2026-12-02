@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 import numpy as np
 from perception.mock import unproject
+from perception.calib import calibrate
 
 
 @dataclass
@@ -57,6 +58,7 @@ def _mask_points(packet, pid, zmin=0.85, zmax=1.35, pct=(5, 95)):
 def estimate(packet, bowl_id, plate_id, table_z=0.9, width_slack=0.006,
              z_slack=0.008, pos_slack=0.006, mass=(0.09, 0.11), mu=(0.45, 0.55)):
     """Build beliefs from one agentview packet and two mask ids."""
+    calibrate(packet, table_z)
     zmin, zmax = table_z - 0.05, table_z + 0.50
     bp = _mask_points(packet, bowl_id, zmin=zmin, zmax=zmax)
     pp = _mask_points(packet, plate_id, zmin=zmin, zmax=zmax)
