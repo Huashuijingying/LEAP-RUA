@@ -137,7 +137,7 @@ class MockPerception:
         labels = {}
         for pid in [int(i) for i in np.unique(packet.masks) if i != 0]:
             vv, uu = np.where(packet.masks == pid)
-            if len(uu) < 8:
+            if len(uu) < 8 or len(uu) > 5000:
                 continue
             inside = [bid for bid, ui, yi in proj if packet.masks[yi, ui] == pid]
             pts = unproject(packet, np.stack([uu[::3], vv[::3]], axis=1))
