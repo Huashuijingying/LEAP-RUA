@@ -190,34 +190,46 @@ class Harness:
         g = np.array([plan['graspX'], plan['graspY'], plan['graspZ']]) / 1000.0
         lift = plan['liftZ'] / 1000.0
         p = np.array([plan['placeX'], plan['placeY'], plan['placeZ']]) / 1000.0
+        mode = int(plan.get('graspMode', 0))
+        yaw = int(plan.get('graspYaw', 0))
+        self._orient(yaw, mode)
         top_hi = self.beliefs.bowl_z[1] if self.beliefs else 0.0
-        hover = max(g[2] + 0.04, top_hi + 0.03, self.table + 0.03)
-        self._move(g[0], g[1], hover, -1.0, 'hover for pre-grasp check')
-        aligned = False
-        for it in range(3):
-            ok, off, delta = self._precheck_grasp()
-            self.hold('EXECUTE', f'pre-grasp servo {it+1}/3: object {off*1000:.0f} mm off axis', n=12)
-            if ok:
-                aligned = True
-                break
-            g[0] += delta[0]
-            g[1] += delta[1]
-            self._move(g[0], g[1], hover, -1.0, 'servo above object')
-        if not aligned:
-            self.grasped = False
-            self.hold('EXECUTE', 'pre-grasp servo failed: do not close', n=14)
-            return
-        self._move(g[0], g[1], g[2], -1.0, 'descend to grasp (servoed)')
-        self._grip(1.0, 20, 'close gripper')
-        self.grasped = float(np.min(np.abs(np.asarray(self.obs['robot0_gripper_qpos'])))) > 0.004
-        self._move(g[0], g[1], lift, 1.0, 'lift')
+        if mode == 1:
+            pre = g - np.array([0.08, 0.0, 0.0])
+            self._move(pre[0], pre[1], pre[2], -1.0, 'side pre-grasp')
+            self._move(g[0], g[1], g[2], -1.0, 'side approach')
+            self._grip(1.0, 20, 'close gripper')
+            self.grasped = float(np.min(np.abs(np.asarray(self.obs['robot0_gripper_qpos'])))) > 0.004
+            self._move(pre[0], pre[1], pre[2], 1.0, 'side retreat')
+            self._move(g[0], g[1], lift, 1.0, 'lift')
+        else:
+            hover = max(g[2] + 0.04, top_hi + 0.03, self.table + 0.03)
+            self._move(g[0], g[1], hover, -1.0, 'hover for pre-grasp check')
+            aligned = False
+            for it in range(3):
+                ok, off, delta = self._precheck_grasp()
+                self.hold('EXECUTE', f'pre-grasp servo {it+1}/3: object {off*1000:.0f} mm off axis', n=12)
+                if ok:
+                    aligned = True
+                    break
+                g[0] += delta[0]
+                g[1] += delta[1]
+                self._move(g[0], g[1], hover, -1.0, 'servo above object')
+            if not aligned:
+                self.grasped = False
+                self.hold('EXECUTE', 'pre-grasp servo failed: do not close', n=14)
+                return
+            self._move(g[0], g[1], g[2], -1.0, 'descend to grasp (servoed)')
+            self._grip(1.0, 20, 'close gripper')
+            self.grasped = float(np.min(np.abs(np.asarray(self.obs['robot0_gripper_qpos'])))) > 0.004
+            self._move(g[0], g[1], lift, 1.0, 'lift')
         self._move(p[0], p[1], lift, 1.0, 'transport over target')
         self._move(p[0], p[1], p[2], 1.0, 'lower into target')
         self._grip(-1.0, 20, 'release')
         self._move(p[0], p[1], lift, -1.0, 'retreat')
-        self._after_grasp()
+        self._after_grasp(p)
 
-    def _after_grasp(self):
+    def _after_grasp(self, p):
         final = self._obj_pos()
         if self.grasped and np.linalg.norm(final[:2] - self.obj_before[:2]) > 0.02:
             self.calib = calib.update(self.calib, final[0] - p[0], final[1] - p[1])
