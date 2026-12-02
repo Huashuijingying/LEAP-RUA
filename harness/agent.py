@@ -139,6 +139,7 @@ class Harness:
                      'plate_x': (b.plate_x[0] + dx, b.plate_x[1] + dx),
                      'plate_y': (b.plate_y[0] + dy, b.plate_y[1] + dy)})
         self.beliefs = b
+        self.mask_debug = getattr(self, 'mask_debug', None)
         hw = 0.5 * (b.plate_x[1] - b.plate_x[0]) * 1000
         self.hold('THINK', f'beliefs fused from {len(bs)} views; target half-width {hw:.0f} mm')
         return True
@@ -174,6 +175,9 @@ class Harness:
         worst = min(self.rows.items(), key=lambda kv: kv[1])
         self.binding = {'row': worst[0], 'value': worst[1]}
         ok = res['margin'] >= 0
+        if res['margin'] < -1000:
+            self.hold('VERIFY', f"family looks mis-scaled (margin {res['margin']}) "
+                      '-> ask for a rewrite', n=18)
         self.hold('VERIFY', f"{'certified' if ok else 'rejected'}: worst row {worst[0]}={worst[1]}", n=18)
         return ok
 
@@ -395,6 +399,7 @@ class Harness:
             outcome = {'attempt': attempt, 'certified': bool(certified), 'success': False,
                        'grasped': None, 'obj_moved': None,
                        'binding': getattr(self, 'binding', None),
+                       'mask': getattr(self, 'mask_debug', None),
                        'worst_row': min(self.rows.values()) if self.rows else None}
             if certified:
                 try:

@@ -64,6 +64,15 @@ Field semantics (exact):
   object almost always means a half-width/full-width mix-up: check the sign and
   the magnitude before writing it.
 
+Units and constants (important):
+  k.rPlace is a placement TOLERANCE in mm (a distance, not a radius).
+  The container opening radius is s.rimR. For containment tests use s.rimR,
+  never k.rPlace, and keep both sides of a comparison in the same power
+  (mm vs mm, mm^2 vs mm^2). Do not square a tolerance and compare it with a
+  squared position: that mixes a 60 mm constant with a 100 mm radius.
+  A row whose value is thousands of mm^2 away from zero is almost certainly a
+  unit mistake; prefer a linear row (mm) over a squared one.
+
 Parameter meanings (important):
   k.rPlace is the container opening radius in mm (e.g. 50) -- use it for
   'the object fits inside the opening'.
