@@ -29,6 +29,7 @@ class Video:
         self.path = path
         self.fps = fps
         self.dir = path + '.frames'
+        shutil.rmtree(self.dir, ignore_errors=True)
         os.makedirs(self.dir, exist_ok=True)
         self.font = ImageFont.truetype(FONT, 26)
         self.small = ImageFont.truetype(FONT, 18)
