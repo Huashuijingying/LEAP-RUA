@@ -427,7 +427,9 @@ class Harness:
                                       'beliefs': self.beliefs.as_mm() if self.beliefs else None,
                                       'plan': self.plan,
                                       'margin': min(self.rows.values()) if self.rows else None}), flush=True)
-                    print(json.dumps({k: outcome[k] for k in outcome if k != 'rows'}), flush=True)
+                    print(json.dumps({**{k: outcome[k] for k in outcome if k != 'rows'},
+                              'moves': getattr(self, 'move_log', None),
+                              'mask': getattr(self, 'mask_debug', None)}), flush=True)
                     self.hold('DONE', f'attempt {attempt}/{self.max_attempts}: task success', n=30)
                     return {'success': True, 'steps': self.step, 'attempts': attempt,
                             'grasped': outcome['grasped'], 'rows': self.rows, 'calib': self.calib}
