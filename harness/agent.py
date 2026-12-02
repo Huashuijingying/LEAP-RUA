@@ -80,6 +80,8 @@ class Harness:
         self.obj_before = None
         self.calib = calib.load()
         self.control = control
+        self.ik_log = []
+        self.move_log = []
         self.family_ready = False
 
     def now(self):
@@ -191,9 +193,8 @@ class Harness:
     def _orient(self, yaw, pitch, az):
         if self.control == 'joint':
             R0 = self._eef_R()
-            rot = _qmul(_qrot([0, 0, 1], np.radians(az)),
-                        _qmul(_qrot([0, 1, 0], np.radians(pitch)),
-                              _qrot([0, 0, 1], np.radians(yaw))))
+            rot = _qmul(_qrot([0, 1, 0], np.radians(pitch)),
+                        _qrot([0, 0, 1], np.radians(yaw)))
             R_t = np.array([[1-2*(rot[1]**2+rot[2]**2), 2*(rot[0]*rot[1]-rot[2]*rot[3]), 2*(rot[0]*rot[2]+rot[1]*rot[3])],
                             [2*(rot[0]*rot[1]+rot[2]*rot[3]), 1-2*(rot[0]**2+rot[2]**2), 2*(rot[1]*rot[2]-rot[0]*rot[3])],
                             [2*(rot[0]*rot[2]-rot[1]*rot[3]), 2*(rot[1]*rot[2]+rot[0]*rot[3]), 1-2*(rot[0]**2+rot[1]**2)]]) @ R0
@@ -347,8 +348,8 @@ class Harness:
             [2*(x*y + z*w), 1 - 2*(x*x + z*z), 2*(y*z - x*w)],
             [2*(x*z - y*w), 2*(y*z + x*w), 1 - 2*(x*x + y*y)]])
 
-    def _step_joint(self, q, grip, detail):
-        self.obs, _, done, _ = self.env.step(np.concatenate([np.asarray(q), [grip]]))
+    def _step_joint(self, dq, grip, detail):
+        self.obs, _, done, _ = self.env.step(np.concatenate([np.asarray(dq, dtype=float), [grip]]))
         self.step += 1
         a, w = self.views()
         self.video.frame(a, w, 'EXECUTE', detail, self.step, self.now())
@@ -362,15 +363,19 @@ class Harness:
         if perr > 0.005 or oerr > 0.10:
             self.ik_log.append({'move': detail, 'ik': 'fail', 'perr_mm': round(perr*1000,1), 'oerr': round(oerr,3)})
             raise RuntimeError('ik failed for ' + detail)
-        start = np.asarray(self.obs['robot0_eef_pos'], dtype=float)
-        n = max(14, int(np.linalg.norm(p_t - start) / 0.01))
-        for i in range(1, n + 1):
-            q = q0 + (q_t - q0) * (i / float(n))
-            if self._step_joint(q, gripper, detail):
+        best = 1e9
+        for _ in range(300):
+            q_now = np.asarray(self.obs['robot0_joint_pos'], dtype=float)
+            dq = np.clip(q_t - q_now, -0.5, 0.5)
+            if self._step_joint(dq, gripper, detail):
+                break
+            e = float(np.linalg.norm(p_t - np.asarray(self.obs['robot0_eef_pos'])))
+            best = min(best, e)
+            if e < 0.01:
                 break
         err = float(np.linalg.norm(p_t - np.asarray(self.obs['robot0_eef_pos'])))
-        self.ik_log.append({'move': detail, 'ik': 'ok', 'err_mm': round(err*1000,1)})
-        if err >= 0.02:
+        self.ik_log.append({'move': detail, 'ik': 'ok', 'err_mm': round(err*1000,1), 'best_mm': round(best*1000,1)})
+        if min(err, best) >= 0.02:
             raise RuntimeError('move not reached: ' + detail)
         return True
 
@@ -461,21 +466,37 @@ class Harness:
         if self.control == 'joint':
             return self._move_joint(x, y, z, gripper, detail)
         target = np.array([x, y, z])
-        done = False
+        q_now = np.asarray(self.obs['robot0_joint_pos'], dtype=float).copy()
+        q_t, perr, oerr = solve_ik(self.env, target, self._eef_R(), q_now)
+        if perr > 0.005 or oerr > 0.10:
+            self.ik_log.append({'move': detail, 'ik': 'fail', 'perr_mm': round(perr*1000,1)})
+            raise RuntimeError('ik infeasible: ' + detail)
+        best, stale, done = 1e9, 0, False
         for _ in range(max_iters):
             eef = np.asarray(self.obs['robot0_eef_pos'])
             d = np.clip((target - eef) / 0.05, -1.0, 1.0)
             if self._step(np.array([d[0], d[1], d[2], 0, 0, 0, gripper]), detail):
                 done = True
                 break
-            if np.linalg.norm(target - np.asarray(self.obs['robot0_eef_pos'])) < tol:
+            e = float(np.linalg.norm(target - np.asarray(self.obs['robot0_eef_pos'])))
+            if e < tol:
+                break
+            if e < best - 0.0005:
+                best, stale = e, 0
+            else:
+                stale += 1
+            if stale > 30:
                 break
         if not hasattr(self, 'move_log'):
             self.move_log = []
         self.ik_log = []
         eef = np.asarray(self.obs['robot0_eef_pos'])
-        self.move_log.append({'move': detail, 'done': bool(done),
-                              'err_mm': round(float(np.linalg.norm(target - eef)) * 1000, 1)})
+        err = float(np.linalg.norm(target - eef))
+        self.move_log.append({'move': detail, 'done': bool(done), 'stalled': bool(stale > 30),
+                              'err_mm': round(err * 1000, 1)})
+        self.ik_log.append({'move': detail, 'ik': 'ok', 'err_mm': round(err * 1000, 1)})
+        if err > 0.025:
+            raise RuntimeError('move not reached: ' + detail + ' (%.1f mm)' % (err * 1000))
 
     def _grip(self, v, n, detail):
         if self.control == 'joint':
