@@ -14,6 +14,11 @@ BDDL = os.path.abspath('scratch/LIBERO-PRO/libero/libero/bddl_files/libero_goal/
 
 
 def mask_of_body(env, packet, name, max_px=None):
+    labels = getattr(packet, 'labels', {}) or {}
+    hits = [i for i, n in labels.items() if n == name]
+    if hits:
+        hits.sort(key=lambda i: int((packet.masks == i).sum()), reverse=True)
+        return int(hits[0])
     sim, m = env.sim, env.sim.model
     P = sim.data.body_xpos[m.body_name2id(name)]
     v = packet.T_wc[:3, :3].T @ (P - packet.T_wc[:3, 3])

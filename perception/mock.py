@@ -23,6 +23,7 @@ class SensorPacket:
     scale_calibrated: bool = False
     frame: int = 0
     meta: dict = field(default_factory=dict)
+    labels: dict = field(default_factory=dict)   # instance id -> body name (mock semantics)
 
 
 def _intrinsics(fovy_deg, height):
@@ -116,6 +117,44 @@ class MockPerception:
     def _dilate(cls, m):
         return np.logical_or.reduce(cls._neighbours(m))
 
+
+    def _labels(self, packet, radius=0.15):
+        """Emulate a promptable segmenter: name each instance by the body whose
+        projected centre falls inside it, else by the nearest body centroid."""
+        m = self.sim.model
+        H, W = packet.masks.shape
+        proj = []
+        for bid in range(m.nbody):
+            P = self.sim.data.body_xpos[bid]
+            v = packet.T_wc[:3, :3].T @ (P - packet.T_wc[:3, 3])
+            if -v[2] <= 1e-6:
+                continue
+            u = packet.K[0, 0] * v[0] / (-v[2]) + packet.K[0, 2]
+            y = packet.K[1, 2] - packet.K[1, 1] * v[1] / (-v[2])
+            ui, yi = int(round(u)), int(round(y))
+            if 0 <= ui < W and 0 <= yi < H:
+                proj.append((bid, ui, yi))
+        labels = {}
+        for pid in [int(i) for i in np.unique(packet.masks) if i != 0]:
+            vv, uu = np.where(packet.masks == pid)
+            if len(uu) < 8:
+                continue
+            inside = [bid for bid, ui, yi in proj if packet.masks[yi, ui] == pid]
+            pts = unproject(packet, np.stack([uu[::3], vv[::3]], axis=1))
+            c = pts.mean(axis=0)
+            if inside:
+                bid = min(inside, key=lambda b: float(np.linalg.norm(self.sim.data.body_xpos[b] - c)))
+                labels[pid] = m.body_id2name(bid)
+                continue
+            best, best_id = 1e9, -1
+            for bid in range(m.nbody):
+                d = float(np.linalg.norm(self.sim.data.body_xpos[bid] - c))
+                if d < best:
+                    best, best_id = d, bid
+            if best_id >= 0 and best < radius:
+                labels[pid] = m.body_id2name(best_id)
+        return labels
+
     def capture(self, obs):
         m = self.sim.model
         znear, zfar = float(m.vis.map.znear), float(m.vis.map.zfar)
@@ -137,11 +176,13 @@ class MockPerception:
             K = _intrinsics(fovy, H)
             K[0, 2] = W / 2.0
             K[1, 2] = H / 2.0
-            packets[cam] = SensorPacket(
+            pk = SensorPacket(
                 camera=cam, rgb=rgb, depth=z, masks=seg, K=K, T_wc=T,
                 depth_status='aligned', frame=self.frame,
                 meta={'mode': self.mode, 'noise': {'depth_scale': self.depth_scale,
                                                    'ext_rot_deg': self.ext_rot_deg} if self.mode == 'noisy' else {}})
+            pk.labels = self._labels(pk)
+            packets[cam] = pk
         self.frame += 1
         return packets
 
