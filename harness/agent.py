@@ -46,6 +46,14 @@ def _qrot(axis, ang):
     s = np.sin(ang / 2.0)
     return np.array([axis[0] * s, axis[1] * s, axis[2] * s, np.cos(ang / 2.0)])
 
+
+def _quat_matrix(q):
+    x, y, z, w = q
+    return np.array([
+        [1 - 2*(y*y + z*z), 2*(x*y - z*w), 2*(x*z + y*w)],
+        [2*(x*y + z*w), 1 - 2*(x*x + z*z), 2*(y*z - x*w)],
+        [2*(x*z - y*w), 2*(y*z + x*w), 1 - 2*(x*x + y*y)]])
+
 class Harness:
     def __init__(self, env, video, task=None, perception='noisy', seed=0,
                  cameras=('agentview', 'robot0_eye_in_hand'), n_obs=5, max_attempts=10,
@@ -197,12 +205,24 @@ class Harness:
         self._orient(yaw, mode)
         top_hi = self.beliefs.bowl_z[1] if self.beliefs else 0.0
         if mode == 1:
-            pre = g - np.array([0.08, 0.0, 0.0])
-            self._move(pre[0], pre[1], pre[2], -1.0, 'side pre-grasp')
+            a = self._approach_dir(p)
+            ok_side, obj_axis = self._side_grasp(g, a)
+            if not ok_side:
+                self.grasped = False
+                return
+            if obj_axis is not None:
+                q = np.asarray(self.obs['robot0_eef_quat'], dtype=float)
+                R = _quat_matrix(q)
+                close_axis = R @ np.array([0.0, 1.0, 0.0])
+                align = abs(float(close_axis[:2] @ obj_axis[:2]))
+                self.hold('EXECUTE', f'side check: finger/long-axis overlap {align:.2f}', n=12)
+                if align > 0.6:
+                    self._orient(int(plan.get('graspYaw', 0)) + 90, 1)
+                    self._move(g[0], g[1], g[2], -1.0, 'side re-align')
             self._move(g[0], g[1], g[2], -1.0, 'side approach')
             self._grip(1.0, 20, 'close gripper')
             self.grasped = float(np.min(np.abs(np.asarray(self.obs['robot0_gripper_qpos'])))) > 0.004
-            self._move(pre[0], pre[1], pre[2], 1.0, 'side retreat')
+            self._move(g[0] - a[0]*0.08, g[1] - a[1]*0.08, g[2], 1.0, 'side retreat')
             self._move(g[0], g[1], lift, 1.0, 'lift')
         else:
             hover = max(g[2] + 0.04, top_hi + 0.03, self.table + 0.03)
@@ -236,6 +256,65 @@ class Harness:
         if self.grasped and np.linalg.norm(final[:2] - self.obj_before[:2]) > 0.02:
             self.calib = calib.update(self.calib, final[0] - p[0], final[1] - p[1])
             self.hold('EXECUTE', f"landing bias ({final[0]-p[0]:+.3f},{final[1]-p[1]:+.3f}) m recorded", n=10)
+
+
+    def _measure_object(self):
+        from perception.mock import unproject
+        perc = MockPerception(self.env, cameras=['robot0_eye_in_hand'], mode=self.perception,
+                              seed=self.seed)
+        for _ in range(3):
+            pkt = perc.capture(self.obs).get('robot0_eye_in_hand')
+            if pkt is None:
+                continue
+            oid = mask_of_body(self.env, pkt, self.cfg['obj'])
+            vv, uu = np.where(pkt.masks == oid)
+            if len(uu) < 10:
+                continue
+            pts = unproject(pkt, np.stack([uu, vv], axis=1))
+            c = pts.mean(axis=0)
+            xy = pts[:, :2] - pts[:, :2].mean(axis=0)
+            cov = xy.T @ xy
+            w, v = np.linalg.eigh(cov)
+            axis = v[:, np.argmax(w)]
+            return c, axis / np.linalg.norm(axis)
+        return None, None
+
+    def _approach_dir(self, place):
+        from leap.checker import PARAMS
+        bounds = {'x': (PARAMS['wsXmin'] / 1000.0, PARAMS['wsXmax'] / 1000.0),
+                  'y': (PARAMS['wsYmin'] / 1000.0, PARAMS['wsYmax'] / 1000.0)}
+        obj = np.array([self.beliefs.bowl_x[0], self.beliefs.bowl_y[0]])
+        to_place = place[:2] - obj
+        n = np.linalg.norm(to_place)
+        to_place = to_place / n if n > 1e-6 else np.zeros(2)
+        best = None
+        for d in (np.array([1.0, 0]), np.array([-1.0, 0]), np.array([0, 1.0]), np.array([0, -1.0])):
+            t = np.inf
+            for k, ax in enumerate('xy'):
+                if d[k] > 0:
+                    t = min(t, bounds[ax][1] - obj[k])
+                elif d[k] < 0:
+                    t = min(t, obj[k] - bounds[ax][0])
+            penalty = 0.3 if float(d @ to_place) > 0.7 else 0.0
+            score = t - penalty
+            if best is None or score > best[0]:
+                best = (score, np.array([d[0], d[1], 0.0]))
+        return best[1]
+
+    def _side_grasp(self, g, a):
+        for it in range(3):
+            pre = g - a * 0.08
+            self._move(pre[0], pre[1], pre[2], -1.0, 'side pre-grasp')
+            c, axis = self._measure_object()
+            if c is None:
+                self.hold('EXECUTE', 'side check: object not visible', n=12)
+                return False, axis
+            e = c - g
+            self.hold('EXECUTE', f'side servo {it+1}/3: offset {np.linalg.norm(e)*1000:.0f} mm', n=12)
+            if np.linalg.norm(e) < 0.012:
+                break
+            g[:] = g + e
+        return True, axis
 
     def _precheck_grasp(self):
         from perception.mock import unproject
