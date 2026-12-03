@@ -295,6 +295,15 @@ class Harness:
         v = pkt.K[1, 2] - pkt.K[1, 1] * pc[:, 1] / z
         return np.stack([u, v], axis=1)
 
+
+    @staticmethod
+    def _preplace_verdict(inside, near, obj_bottom, rim_z):
+        above = obj_bottom > rim_z - 0.02
+        ok = (inside or near < 0.05) and above
+        why = 'ok' if ok else ('too low' if not above else 'outside')
+        return ok, why, {'inside_hull': bool(inside), 'near_mm': round(near * 1000, 1),
+                         'obj_bottom_mm': round(obj_bottom * 1000, 1), 'rim_mm': round(rim_z * 1000, 1)}
+
     def _preplace_check(self, p):
         """Confirm the container under the gripper from the third person view.
 
@@ -351,12 +360,9 @@ class Harness:
         near = float(np.min(np.linalg.norm(cpts[:, :2] - oc, axis=1)))
         obj_bottom = float(np.percentile(opts[:, 2], 10))
         rim_z = float(np.percentile(cpts[:, 2], 95))
-        above = obj_bottom > rim_z - 0.02
-        ok = (inside or near < 0.05) and above
-        return ok, {'reason': 'ok' if ok else ('too low' if not above else 'outside'),
-                    'inside_hull': bool(inside), 'near_mm': round(near * 1000, 1),
-                    'obj_bottom_mm': round(obj_bottom * 1000, 1),
-                    'rim_mm': round(rim_z * 1000, 1), 'n_tgt': int(len(cpts)), 'n_obj': int(len(opts))}
+        ok, why, extra = self._preplace_verdict(inside, near, obj_bottom, rim_z)
+        return ok, {'reason': why, **extra,
+                    'n_tgt': int(len(cpts)), 'n_obj': int(len(opts))}
 
     def _preplace_check_wrist(self, p):
         from perception.mock import unproject
@@ -635,6 +641,10 @@ class Harness:
                             'grasped': outcome['grasped'], 'rows': self.rows, 'calib': self.calib}
             if err:
                 outcome['error'] = err
+            print(json.dumps({'attempt': attempt,
+                              'beliefs': self.beliefs.as_mm() if self.beliefs else None,
+                              'plan': self.plan,
+                              'margin': min(self.rows.values()) if self.rows else None}), flush=True)
             print(json.dumps({**{k: outcome[k] for k in outcome if k != 'rows'},
                               'moves': getattr(self, 'move_log', None),
                               'mask': getattr(self, 'mask_debug', None),
