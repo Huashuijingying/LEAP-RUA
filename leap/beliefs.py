@@ -133,7 +133,8 @@ def combine_beliefs(bs, pos_margin=0.004, size_margin=0.002):
         half = max(2.5 * mad, margin)
         return (c - half, c + half)
     fields = ['bowl_x', 'bowl_y', 'bowl_z', 'bowl_w', 'plate_x', 'plate_y', 'plate_z',
-              'rim_r', 'rim_d', 'floor_z', 'table_z', 'obj_wx', 'obj_wy', 'obj_yaw']
+              'rim_r', 'rim_d', 'floor_z', 'table_z', 'obj_wx', 'obj_wy', 'obj_yaw',
+              'obj_bottom']
     out = {}
     for f in fields:
         mids = [0.5 * (getattr(b, f)[0] + getattr(b, f)[1]) for b in bs]
