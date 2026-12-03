@@ -667,4 +667,5 @@ class Harness:
                         'stopped': True, 'rows': self.rows}
             hint = d['hint']
         self.hold('DONE', 'budget or time wall reached', n=30)
-        return {'success': False, 'steps': self.step, 'attempts': self.max_attempts, 'rows': self.rows}
+        return {'success': False, 'steps': self.step, 'attempts': attempt, 'rows': self.rows,
+                'stopped_by': 'budget'}
