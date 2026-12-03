@@ -87,6 +87,7 @@ def build_plan(beliefs, dz, dx=0.0, dy=0.0, drop=0.06, pdx=0.0, pdy=0.0, lift_ex
     below = max(0.0, grasp - obj_bottom)
     lift = max(table + 0.15, top + 0.10, plate_top + 0.03 + lift_extra,
                plate_top + below + 0.04)
+    lift = min(lift, table + 0.75)   # stay inside the workspace ceiling
     return {
         'graspX': round(1000 * (bx + dx)), 'graspY': round(1000 * (by + dy)),
         'graspZ': round(1000 * grasp), 'liftZ': round(1000 * lift),

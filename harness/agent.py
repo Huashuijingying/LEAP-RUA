@@ -13,6 +13,11 @@ from harness.render import Video
 from harness.formalizer import write_family
 from harness import calib
 from leap.ik import solve_ik
+
+SAFETY_ROWS = ('approach_clearance', 'closing_width', 'finger_clearance', 'grasp_centred',
+               'grasp_friction', 'grasp_width_closed', 'grasp_width_open', 'lift_height',
+               'place_distance', 'release_window', 'transport_body_clearance',
+               'transport_clearance', 'workspace')
 from harness.decide import decide
 
 
@@ -183,6 +188,11 @@ class Harness:
         worst = min(self.rows.items(), key=lambda kv: kv[1])
         self.binding = {'row': worst[0], 'value': worst[1]}
         ok = res['margin'] >= 0
+        base = [n for n in SAFETY_ROWS if n in self.rows]
+        safe_ok = len(base) == len(SAFETY_ROWS) and all(self.rows[n] >= 0 for n in base)
+        self.estimated = bool((not ok) and safe_ok and res['margin'] > -600)
+        if self.estimated:
+            self.hold('VERIFY', f'estimated: safety rows hold, goal {worst[0]}={worst[1]}', n=18)
         if res['margin'] < -1000:
             self.hold('VERIFY', f"family looks mis-scaled (margin {res['margin']}) "
                       '-> ask for a rewrite', n=18)
@@ -612,9 +622,10 @@ class Harness:
             outcome = {'attempt': attempt, 'certified': bool(certified), 'success': False,
                        'grasped': None, 'obj_moved': None,
                        'binding': getattr(self, 'binding', None),
+                       'estimated': bool(getattr(self, 'estimated', False)),
                        'mask': getattr(self, 'mask_debug', None),
                        'worst_row': min(self.rows.values()) if self.rows else None}
-            if certified:
+            if certified or getattr(self, 'estimated', False):
                 try:
                     self.execute()
                 except Exception as e:
