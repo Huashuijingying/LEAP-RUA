@@ -73,6 +73,13 @@ def estimate(packet, bowl_id, plate_id, table_z=0.9, width_slack=0.006,
     if bp is None or pp is None:
         return None
     pts, blo, bhi = bp
+    # the object mask can leak onto the floor: keep the cluster around the median
+    med = np.median(pts[:, :2], axis=0)
+    d = np.linalg.norm(pts[:, :2] - med, axis=1)
+    keep = d <= np.percentile(d, 90)
+    pts = pts[keep]
+    blo = (float(np.min(pts[:, 0])), float(np.min(pts[:, 1]))) if False else blo
+    bhi = bhi
     zcut = np.percentile(pts[:, 2], 80)
     top_pts = pts[pts[:, 2] >= zcut]
     cx, cy = float(top_pts[:, 0].mean()), float(top_pts[:, 1].mean())
