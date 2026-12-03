@@ -34,6 +34,8 @@ structure Scene where
   objWy : Iv
   /-- Object yaw in the world (degrees). -/
   objYaw : Iv
+  /-- Lowest point of the object relative to the table (mm). -/
+  objBottom : Iv
 deriving Repr, Inhabited
 
 structure Plan where
@@ -110,6 +112,8 @@ def bowlOnPlate (s : Scene) (p : Plan) (k : Params) : List Row :=
   let bowlZfinal : Iv := ⟨p.placeZ + p.offZ + s.bowlZ.lo, p.placeZ + p.offZ + s.bowlZ.hi⟩
   let liftRow : Int := bowlZfinal.lo - (s.plateZ.hi + k.liftMin)
   let clearRow : Int := (p.liftZ + p.offZ + s.bowlZ.lo) - (s.tableZ.hi + k.clearance)
+  -- the carried object's lowest point at the transport height must clear the rim
+  let bodyClear : Int := (s.objBottom.lo + p.liftZ - p.graspZ) - s.plateZ.hi - 10
   let hold : Int := s.mu.lo * k.gripN * 2
   let weight : Int := s.bowlM.hi * 9810
   let wsMin : Int :=
@@ -142,6 +146,7 @@ def bowlOnPlate (s : Scene) (p : Plan) (k : Params) : List Row :=
   , ⟨"lift_height", liftRow⟩
   , ⟨"release_window", min (p.placeZ - s.plateZ.hi - k.dropMin) (s.plateZ.hi + k.dropMax - p.placeZ)⟩
   , ⟨"transport_clearance", clearRow⟩
+  , ⟨"transport_body_clearance", bodyClear⟩
   , ⟨"workspace", wsMin⟩
   ]
 

@@ -1,5 +1,6 @@
 """Minimal LEAP-Harness: observe -> think -> compose -> solve -> verify -> execute."""
 import json
+import cv2
 import os
 import time
 import numpy as np
@@ -284,10 +285,84 @@ class Harness:
 
 
 
+    @staticmethod
+    def _project(pkt, pts):
+        R, t = pkt.T_wc[:3, :3], pkt.T_wc[:3, 3]
+        pts = np.atleast_2d(np.asarray(pts, dtype=float))
+        pc = (pts - t) @ R
+        z = -pc[:, 2]
+        u = pkt.K[0, 0] * pc[:, 0] / z + pkt.K[0, 2]
+        v = pkt.K[1, 2] - pkt.K[1, 1] * pc[:, 1] / z
+        return np.stack([u, v], axis=1)
+
     def _preplace_check(self, p):
+        """Confirm the container under the gripper from the third person view.
+
+        The object in the gripper occludes the opening in the wrist view, so the
+        container is measured in the agentview instead: the object's centre must
+        fall inside the convex hull of the container's pixels (a point above the
+        opening projects into the hole, which the hull covers), and the object's
+        lowest point must stay above the container's rim.
+        """
+        from perception.mock import unproject
+        perc = MockPerception(self.env, cameras=['agentview'], mode=self.perception,
+                              seed=self.seed, depth_scale=0.04, depth_px_sigma=0.015,
+                              ext_rot_deg=0.6, ext_trans_m=0.006)
+        pkt = None
+        for _ in range(3):
+            pkt = perc.capture(self.obs).get('agentview')
+            if pkt is not None:
+                break
+        if pkt is None:
+            return False, {'reason': 'no view'}
+        labels = getattr(pkt, 'labels', {}) or {}
+        tgt_ids = [i for i, n in labels.items() if n == self.cfg['tgt']]
+        obj_ids = [i for i, n in labels.items() if n == self.cfg['obj']]
+        if not tgt_ids or not obj_ids:
+            # fall back to the wrist measurement when the segmenter is blind here
+            return self._preplace_check_wrist(p)
+        cpts, cuv = [], []
+        for i in tgt_ids:
+            vv, uu = np.where(pkt.masks == i)
+            if len(uu) < 30:
+                continue
+            cpts.append(unproject(pkt, np.stack([uu, vv], axis=1)))
+            cuv.append(np.stack([uu, vv], axis=1))
+        opts = []
+        ouv = []
+        for i in obj_ids:
+            vv, uu = np.where(pkt.masks == i)
+            if len(uu) < 30:
+                continue
+            opts.append(unproject(pkt, np.stack([uu, vv], axis=1)))
+            ouv.append(np.stack([uu, vv], axis=1))
+        if not cpts or not opts:
+            return self._preplace_check_wrist(p)
+        cpts = np.concatenate(cpts); cuv = np.concatenate(cuv)
+        opts = np.concatenate(opts); ouv = np.concatenate(ouv)
+        # container hull in the image
+        hull = cv2.convexHull(cuv.astype(np.int32))
+        ouv_pts = ouv[::max(1, len(ouv) // 400)].astype(np.int32)
+        inside = any(cv2.pointPolygonTest(hull, (float(u), float(v)), False) >= 0
+                     for u, v in ouv_pts)
+        # 3D proximity: the object hovers above the opening even when its pixels
+        # are disjoint from the container mask
+        oc = opts[:, :2].mean(axis=0)
+        near = float(np.min(np.linalg.norm(cpts[:, :2] - oc, axis=1)))
+        obj_bottom = float(np.percentile(opts[:, 2], 10))
+        rim_z = float(np.percentile(cpts[:, 2], 95))
+        above = obj_bottom > rim_z - 0.02
+        ok = (inside or near < 0.05) and above
+        return ok, {'reason': 'ok' if ok else ('too low' if not above else 'outside'),
+                    'inside_hull': bool(inside), 'near_mm': round(near * 1000, 1),
+                    'obj_bottom_mm': round(obj_bottom * 1000, 1),
+                    'rim_mm': round(rim_z * 1000, 1), 'n_tgt': int(len(cpts)), 'n_obj': int(len(opts))}
+
+    def _preplace_check_wrist(self, p):
         from perception.mock import unproject
         perc = MockPerception(self.env, cameras=['robot0_eye_in_hand'], mode=self.perception,
-                              seed=self.seed)
+                              seed=self.seed, depth_scale=0.04, depth_px_sigma=0.015,
+                              ext_rot_deg=0.6, ext_trans_m=0.006)
         pkt = None
         for _ in range(3):
             pkt = perc.capture(self.obs).get('robot0_eye_in_hand')
@@ -302,29 +377,18 @@ class Harness:
         vs, us = [], []
         for i in ids:
             v, u = np.where(pkt.masks == i)
-            vs.append(v)
-            us.append(u)
+            vs.append(v); us.append(u)
         uv = np.stack([np.concatenate(us), np.concatenate(vs)], axis=1)
         if len(uv) < 30:
             return False, {'reason': 'mask too small'}
         pts = unproject(pkt, uv)
         near = pts[(np.abs(pts[:, 0] - p[0]) < 0.15) & (np.abs(pts[:, 1] - p[1]) < 0.15)]
-        if len(near) < 20:
+        if len(near) < 10:
             return False, {'reason': 'target not under gripper'}
-        zmax = float(near[:, 2].max())
-        rim = near[near[:, 2] > zmax - 0.03]
-        if len(rim) < 10:
-            return False, {'reason': 'no rim'}
-        x, y = rim[:, 0], rim[:, 1]
-        A = np.stack([2 * x, 2 * y, np.ones_like(x)], axis=1)
-        sol, *_ = np.linalg.lstsq(A, x * x + y * y, rcond=None)
-        cx, cy = float(sol[0]), float(sol[1])
-        r = float(np.sqrt(max(1e-9, sol[2] + cx * cx + cy * cy)))
-        res = float(np.sqrt(np.mean((np.hypot(x - cx, y - cy) - r) ** 2)))
-        off = float(np.hypot(cx - p[0], cy - p[1]))
-        ok = off < 0.06 and len(rim) >= 10
-        return ok, {'offset_mm': round(off * 1000, 1), 'radius_mm': round(r * 1000, 1),
-                    'residual_mm': round(res * 1000, 1), 'n_rim': int(len(rim))}
+        off = float(np.linalg.norm(near[:, :2].mean(axis=0) - np.array(p[:2])))
+        ok = off < 0.06
+        return ok, {'reason': 'ok' if ok else 'offset', 'offset_mm': round(off * 1000, 1),
+                    'n_rim': int(len(near))}
 
     def _reachable(self, plan):
         home = getattr(self, 'eef_home', None)
@@ -560,13 +624,12 @@ class Harness:
                                       'plan': self.plan,
                                       'margin': min(self.rows.values()) if self.rows else None}), flush=True)
                     print(json.dumps({**{k: outcome[k] for k in outcome if k != 'rows'},
-                              'moves': getattr(self, 'move_log', None),
-                              'mask': getattr(self, 'mask_debug', None),
-                              'preplace': getattr(self, 'preplace', None),
-                              'ik': getattr(self, 'ik_log', None),
-                              'transport_eef': getattr(self, 'transport_eef', None),
-                              'transport_obj': getattr(self, 'transport_obj', None),
-                              'container_gt': self._gt_container()}), flush=True)
+                                      'moves': getattr(self, 'move_log', None),
+                                      'preplace': getattr(self, 'preplace', None),
+                                      'ik': getattr(self, 'ik_log', None),
+                                      'transport_eef': getattr(self, 'transport_eef', None),
+                                      'transport_obj': getattr(self, 'transport_obj', None),
+                                      'container_gt': self._gt_container()}), flush=True)
                     self.hold('DONE', f'attempt {attempt}/{self.max_attempts}: task success', n=30)
                     return {'success': True, 'steps': self.step, 'attempts': attempt,
                             'grasped': outcome['grasped'], 'rows': self.rows, 'calib': self.calib}

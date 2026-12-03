@@ -27,7 +27,8 @@ def parseScene (j : Lean.Json) : Except String Scene := do
     plateX := ← getIv s "plateX", plateY := ← getIv s "plateY",
     plateZ := ← getIv s "plateZ", tableZ := ← getIv s "tableZ",
     rimR := ← getIv s "rimR", rimD := ← getIv s "rimD", floorZ := ← getIv s "floorZ",
-    objWx := ← getIv s "objWx", objWy := ← getIv s "objWy", objYaw := ← getIv s "objYaw" }
+    objWx := ← getIv s "objWx", objWy := ← getIv s "objWy", objYaw := ← getIv s "objYaw",
+    objBottom := ← getIv s "objBottom" }
 
 def parsePlan (j : Lean.Json) : Except String Plan := do
   let p ← j.getObjVal? "plan"
