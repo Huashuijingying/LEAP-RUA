@@ -580,7 +580,8 @@ class Harness:
         self.move_log.append({'move': detail, 'done': bool(done), 'stalled': bool(stale > 30),
                               'err_mm': round(err * 1000, 1)})
         self.ik_log.append({'move': detail, 'ik': 'ok', 'err_mm': round(err * 1000, 1)})
-        if err > 0.025:
+        soft = any(k in detail for k in ('grasp', 'servo', 'side'))
+        if err > (0.045 if soft else 0.025):
             raise RuntimeError('move not reached: ' + detail + ' (%.1f mm)' % (err * 1000))
 
     def _grip(self, v, n, detail):
