@@ -99,6 +99,23 @@ Planner convention (important):
   the object falls from there. So an in-container goal must be stated on the
   release pose: release above the rim, footprint aligned with the opening.
   Do not require the object's final height to equal the container floor.
+
+
+Dimensional sanity (check every row before you answer):
+  Every row is a single Int lower bound. Before writing it, decide its unit:
+    - distance rows: mm; plausible values lie in [-500, +500];
+    - area rows (only when the row genuinely compares two areas, e.g. friction
+      force x grip width): mm^2; plausible values lie in [-200000, +200000];
+    - force rows: mN; plausible values lie in [-5000, +5000].
+  A distance row whose value is thousands (or -100000) is a unit mistake:
+  it happens when a squared term is compared with a linear tolerance.
+  Observed failures to avoid:
+    goal_containment = -109297   (a squared term; rewrite it as mm)
+    approach_clearance = -4176   (same)
+    closing_width = -1           (borderline: prefer a clearance that is not
+                                  exactly zero at the nominal pose)
+  Also state, in a short comment above each row you add, the unit and the
+  length scale you expect its value to have.
 '''
 
 
