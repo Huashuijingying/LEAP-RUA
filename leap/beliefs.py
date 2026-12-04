@@ -48,8 +48,14 @@ class Beliefs:
             'plate_x', 'plate_y', 'plate_z', 'table_z', 'rim_r', 'rim_d', 'floor_z', 'obj_wx', 'obj_wy', 'obj_yaw')])
 
 
-def _mask_points(packet, pid, zmin=0.85, zmax=1.35, pct=(5, 95)):
-    vv, uu = np.where(packet.masks == pid)
+def _mask_points(packet, pid, zmin=0.85, zmax=1.35, pct=(5, 95), erode=0):
+    mask = (packet.masks == pid).astype(np.uint8)
+    if erode:
+        import cv2
+        eroded = cv2.erode(mask, np.ones((3, 3), np.uint8), iterations=int(erode))
+        if int(eroded.sum()) >= 10:
+            mask = eroded
+    vv, uu = np.where(mask > 0)
     if len(uu) < 10:
         return None
     pts = unproject(packet, np.stack([uu, vv], axis=1))
@@ -61,6 +67,19 @@ def _mask_points(packet, pid, zmin=0.85, zmax=1.35, pct=(5, 95)):
     return pts, lo, hi
 
 
+
+def footprint_extents(pts):
+    """Object extent along its own axes, robust to a few stray points."""
+    xy = pts[:, :2] - pts[:, :2].mean(axis=0)
+    w, v = np.linalg.eigh(xy.T @ xy)
+    major = v[:, int(np.argmax(w))]
+    proj = xy @ major
+    perp = xy @ np.array([-major[1], major[0]])
+    obj_wx = float(np.percentile(proj, 98) - np.percentile(proj, 2))
+    obj_wy = float(np.percentile(perp, 98) - np.percentile(perp, 2))
+    obj_yaw = float(np.degrees(np.arctan2(major[1], major[0])) % 180.0)
+    return obj_wx, obj_wy, obj_yaw
+
 def estimate(packet, bowl_id, plate_id, table_z=0.9, width_slack=0.006,
              z_slack=0.008, pos_slack=0.006, mass=(0.09, 0.11), mu=(0.45, 0.55)):
     """Build beliefs from one agentview packet and two mask ids."""
@@ -68,7 +87,7 @@ def estimate(packet, bowl_id, plate_id, table_z=0.9, width_slack=0.006,
         return None
     calibrate(packet, table_z)
     zmin, zmax = table_z - 0.05, table_z + 0.50
-    bp = _mask_points(packet, bowl_id, zmin=zmin, zmax=zmax)
+    bp = _mask_points(packet, bowl_id, zmin=zmin, zmax=zmax, erode=2)
     pp = _mask_points(packet, plate_id, zmin=zmin, zmax=zmax)
     if bp is None or pp is None:
         return None
@@ -85,15 +104,7 @@ def estimate(packet, bowl_id, plate_id, table_z=0.9, width_slack=0.006,
     cx, cy = float(top_pts[:, 0].mean()), float(top_pts[:, 1].mean())
     width = float(bhi[1] - blo[1])   # closing axis of a top-down grasp
     top = float(np.percentile(pts[:, 2], 90))
-    xy = pts[:, :2] - pts[:, :2].mean(axis=0)
-    cov = xy.T @ xy
-    w, v = np.linalg.eigh(cov)
-    major = v[:, int(np.argmax(w))]
-    proj = xy @ major
-    perp = xy @ np.array([-major[1], major[0]])
-    obj_wx = float(proj.max() - proj.min())
-    obj_wy = float(perp.max() - perp.min())
-    obj_yaw = float(np.degrees(np.arctan2(major[1], major[0])) % 180.0)
+    obj_wx, obj_wy, obj_yaw = footprint_extents(pts)
     obj_bottom = float(np.percentile(pts[:, 2], 5))
     zmax_t = float(pp[0][:, 2].max())
     rim = pp[0][pp[0][:, 2] > zmax_t - 0.01]
