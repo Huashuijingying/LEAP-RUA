@@ -199,9 +199,27 @@ class Harness:
         self.hold('VERIFY', f"{'certified' if ok else 'rejected'}: worst row {worst[0]}={worst[1]}", n=18)
         return ok
 
+
+    @staticmethod
+    def _orient_quat(base_quat, yaw, pitch):
+        """Target EEF quaternion for a grasp pose, relative to a FIXED base.
+
+        Composing onto the current quaternion made the realised orientation
+        depend on the previous attempt (each retry added another yaw).
+        """
+        rot = _qmul(_qrot([0, 1, 0], np.radians(pitch)),
+                    _qrot([0, 0, 1], np.radians(yaw)))
+        return _qmul(rot, np.asarray(base_quat, dtype=float))
+
     def _orient(self, yaw, pitch, az):
         if self.control == 'joint':
-            R0 = self._eef_R()
+            qb = getattr(self, 'base_quat', None)
+            R0 = self._eef_R() if qb is None else None
+            if R0 is None:
+                x, y, z, w = qb
+                R0 = np.array([[1-2*(y*y+z*z), 2*(x*y-z*w), 2*(x*z+y*w)],
+                               [2*(x*y+z*w), 1-2*(x*x+z*z), 2*(y*z-x*w)],
+                               [2*(x*z-y*w), 2*(y*z+x*w), 1-2*(x*x+y*y)]])
             rot = _qmul(_qrot([0, 1, 0], np.radians(pitch)),
                         _qrot([0, 0, 1], np.radians(yaw)))
             R_t = np.array([[1-2*(rot[1]**2+rot[2]**2), 2*(rot[0]*rot[1]-rot[2]*rot[3]), 2*(rot[0]*rot[2]+rot[1]*rot[3])],
@@ -210,10 +228,9 @@ class Harness:
             p = np.asarray(self.obs['robot0_eef_pos'], dtype=float)
             self._move_joint(p[0], p[1], p[2], -1.0, 'orient (ik)', R_t=R_t)
             return True
-        q0 = np.asarray(self.obs['robot0_eef_quat'], dtype=float)
-        rot = _qmul(_qrot([0, 1, 0], np.radians(pitch)),
-                    _qrot([0, 0, 1], np.radians(yaw)))
-        q_t = _qmul(rot, q0)
+        q0 = np.asarray(getattr(self, 'base_quat', None) if getattr(self, 'base_quat', None) is not None
+                       else self.obs['robot0_eef_quat'], dtype=float)
+        q_t = self._orient_quat(q0, yaw, pitch)
         for i in range(90):
             qc = np.asarray(self.obs['robot0_eef_quat'], dtype=float)
             axis, ang = _qaxis(_qmul(q_t, _qconj(qc)))
@@ -599,6 +616,7 @@ class Harness:
             self.obs, _, _, _ = self.env.step(np.array([0, 0, 0, 0, 0, 0, -1.0]))
         self.obj_before = self._obj_pos()
         self.eef_home = np.asarray(self.obs['robot0_eef_pos']).copy()
+        self.base_quat = np.asarray(self.obs['robot0_eef_quat'], dtype=float).copy()
         self.hold('OBSERVE', 'reset scene, settle 5 steps', n=8)
         history = []
         hint = ''
