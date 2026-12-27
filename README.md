@@ -1,4 +1,4 @@
-# LEAP-Agent
+# LEAP-RUA
 
 A minimal, independent implementation of the **LEAP (Lean-as-Policy)** idea for
 tabletop manipulation. Instead of predicting one robot action, the agent writes
