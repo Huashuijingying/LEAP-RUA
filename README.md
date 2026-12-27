@@ -224,6 +224,13 @@ The Lean 4 toolchain and the simulator:
 }
 ```
 
+## License
+
+This repository is released under the MIT License; see [`LICENSE`](LICENSE).
+Third-party software and benchmark data used with it (LIBERO, LIBERO-PRO,
+robosuite, Lean 4) remain under their own licenses; they are not redistributed
+here, except for the small Lean action-family library written for this project.
+
 ## Acknowledgements
 
 This project follows the LEAP formulation of action families and verification
