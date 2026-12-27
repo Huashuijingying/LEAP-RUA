@@ -1,7 +1,9 @@
 """Task table: bddl, manipulated body, target body, table height."""
 import os
 
-ROOT = os.path.abspath('scratch/LIBERO-PRO/libero/libero/bddl_files')
+ROOT = os.path.abspath(os.path.join(
+    os.environ.get('LIBERO_PRO_ROOT', os.path.join('scratch', 'LIBERO-PRO')),
+    'libero', 'libero', 'bddl_files'))
 
 TASKS = {
     'cream_cheese_in_bowl': dict(

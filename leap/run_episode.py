@@ -10,7 +10,10 @@ from leap.beliefs import estimate
 from leap.checker import check
 from leap.executor import Runner
 
-BDDL = os.path.abspath('scratch/LIBERO-PRO/libero/libero/bddl_files/libero_goal/put_the_cream_cheese_in_the_bowl.bddl')
+BDDL = os.path.join(
+    os.environ.get('LIBERO_PRO_ROOT', os.path.join('scratch', 'LIBERO-PRO')),
+    'libero', 'libero', 'bddl_files', 'libero_goal',
+    'put_the_cream_cheese_in_the_bowl.bddl')
 
 
 def mask_of_body(env, packet, name, max_px=None):

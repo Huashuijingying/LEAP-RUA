@@ -148,9 +148,8 @@ class Harness:
         if not bs:
             return False
         b = bs[0] if len(bs) == 1 else combine_beliefs(bs)
-        # The learned landing bias is a *grasp* correction; applying it to the
-        # container belief shifted the placement by more than 100 mm in y and is
-        # therefore disabled here (see the diagnostic run of 2026-12-03).
+        # The learned landing bias is a *grasp* correction; it is not applied
+        # to the container belief (that shifted the placement target).
         self.beliefs = b
         self.mask_debug = getattr(self, 'mask_debug', None)
         hw = 0.5 * (b.plate_x[1] - b.plate_x[0]) * 1000
